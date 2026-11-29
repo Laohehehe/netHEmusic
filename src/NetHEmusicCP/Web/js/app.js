@@ -3041,13 +3041,19 @@ function applyPerfAnim(s) {
       return r;
     }
     function feedbackDialog() {
-      var mask = el('div','modal-mask show');
+      var mask = el('div','modal-mask');
       mask.innerHTML = '<div class="modal-card" role="dialog" aria-modal="true">'
         + '<div class="modal-head"><span class="modal-dot"></span><h3>' + esc(T('反馈')) + '</h3></div>'
         + '<div class="modal-body"><p>' + esc(T('点击下方按钮将打开浏览器进入反馈界面,若无法访问请尝试使用魔法')) + '</p></div>'
         + '<div class="modal-foot"><button class="action-btn" data-x="open">' + esc(T('打开反馈')) + '</button></div></div>';
       document.body.appendChild(mask);
-      function close() { try { document.body.removeChild(mask); } catch (e) { } }
+      // 新建元素如果直接带 show，浏览器会把它当成初始终态，opacity/transform 的 transition 不会触发。
+      // 先挂到 DOM，下一帧再加 show，才能看到遮罩淡入 + 卡片上滑的回弹过渡。
+      requestAnimationFrame(function () { requestAnimationFrame(function () { mask.classList.add('show'); }); });
+      function close() {
+        mask.classList.remove('show');   // 先播退出过渡
+        setTimeout(function () { try { document.body.removeChild(mask); } catch (e) { } }, 240);
+      }
       mask.querySelector('[data-x=open]').onclick = function () {
         close();
         NE.post({ type: 'open_repo', name: 'github', page: 'issues' });
@@ -4039,6 +4045,103 @@ function applyPerfAnim(s) {
   }
 
   initDockIcons();
+  // 播放列表「全部收藏到歌单」按钮
+  (function initCollectBtn() {
+    var b = $('#plpanel-collect'); if (!b) return;
+    b.innerHTML = SVG.heart;
+    b.onclick = function (e) { e.stopPropagation(); collectAllToPlaylist(); };
+  })();
+
+  // ---- 全部收藏到歌单：把当前播放列表批量加入用户歌单 ----
+  async function collectAllToPlaylist() {
+    var ids = [], seen = {};
+    queue.forEach(function (s) {
+      if (s && s.Id && !seen[s.Id]) { seen[s.Id] = 1; ids.push(s.Id); }
+    });
+    if (!ids.length) { toast('播放列表为空'); return; }
+    var uid = likedUid;
+    if (!uid) {
+      try {
+        var st = await NE.loginStatus();
+        uid = (st && st.data && st.data.profile && st.data.profile.userId) || (st && st.profile && st.profile.userId) || 0;
+      } catch (e) { uid = 0; }
+    }
+    if (!uid) { toast('请先登录网易云账号'); return; }
+    var playlists = [];
+    try {
+      var r = await NE.userPlaylist(uid, 200);
+      playlists = (r && r.playlist) || [];
+    } catch (e) { playlists = []; }
+    if (!playlists.length) { toast('没有取到歌单列表（请确认已登录）'); return; }
+    openCollectPicker(ids, playlists);
+  }
+
+  function openCollectPicker(ids, playlists) {
+    var liked = playlists.filter(function (p) { return p && p.specialType === 5; })[0];
+    var mine = playlists.filter(function (p) { return p && p.specialType !== 5; });
+    var rows = '';
+    if (liked) {
+      rows += '<button class="pick-item" data-pid="' + liked.id + '" data-special="1"><span>我喜欢的音乐</span><span class="pick-sub">' + (liked.trackCount || 0) + ' 首</span></button>';
+    }
+    mine.forEach(function (p) {
+      rows += '<button class="pick-item" data-pid="' + p.id + '"><span>' + esc(p.name) + '</span><span class="pick-sub">' + (p.trackCount || 0) + ' 首</span></button>';
+    });
+    if (!rows) rows = '<p class="muted">没有可用歌单</p>';
+    var mask = el('div', 'modal-mask');
+    mask.innerHTML = '<div class="modal-card" role="dialog" aria-modal="true">'
+      + '<div class="modal-head"><span class="modal-dot"></span><h3>全部收藏到歌单</h3></div>'
+      + '<div class="modal-body"><p>共 ' + ids.length + ' 首，选择目标歌单：</p><div class="pick-list">' + rows + '</div></div>'
+      + '<div class="modal-foot"><button class="action-btn ghost" data-x="cancel">取消</button></div></div>';
+    document.body.appendChild(mask);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { mask.classList.add('show'); }); });
+    function close() {
+      mask.classList.remove('show');
+      setTimeout(function () { try { document.body.removeChild(mask); } catch (e) { } }, 240);
+    }
+    mask.querySelector('[data-x=cancel]').onclick = close;
+    mask.onclick = function (e) { if (e.target === mask) close(); };
+    Array.prototype.forEach.call(mask.querySelectorAll('.pick-item'), function (btn) {
+      btn.onclick = function () {
+        var pid = btn.getAttribute('data-pid');
+        var special = btn.getAttribute('data-special') === '1';
+        close();
+        doCollectToPlaylist(ids, pid, special);
+      };
+    });
+  }
+
+  async function doCollectToPlaylist(ids, pid, special) {
+    var ok = 0, fail = 0;
+    if (special) {
+      // 「我喜欢的音乐」优先走批量 like（trackIds 一次提交），失败再逐首兜底
+      try {
+        var args = { trackIds: ids.join(','), like: 'true' };
+        var r = await NE.api('like', args, true);
+        var code = r && (r.code || (r.data && r.data.code));
+        if (code !== 200) {
+          r = await NE.api('like', args);
+          code = r && (r.code || (r.data && r.data.code));
+        }
+        if (code !== 200) throw new Error('like batch failed: ' + code);
+        ok = ids.length;
+        ids.forEach(function (id) { if (likedIds) likedIds[String(id)] = 1; });
+      } catch (e) {
+        for (var i = 0; i < ids.length; i++) {
+          try { await likeApi(ids[i], true); ok++; if (likedIds) likedIds[String(ids[i])] = 1; }
+          catch (e2) { fail++; }
+        }
+      }
+    } else {
+      // 普通歌单：playlist/tracks op=add 一次请求
+      try {
+        await NE.api('playlist/tracks', { op: 'add', pid: String(pid), tracks: ids.join(',') }, true);
+        ok = ids.length;
+      } catch (e) { fail = ids.length; }
+    }
+    toast(fail ? ('收藏完成：成功 ' + ok + ' 首，失败 ' + fail + ' 首') : ('已收藏 ' + ok + ' 首'));
+    try { syncLikeBtn(); } catch (e) { }
+  }
+
   // 播放列表“清空”按钮：点一次变成确认态，再点才真的清空
   (function initClearBtn() {
     var b = $('#plpanel-clear'); if (!b) return;

@@ -940,3 +940,25 @@ html.liquid .qual-menu{
 .nps-switch{width:44px;height:25px;}
 .nps-switch::after{width:19px;height:19px;}
 .nps-switch.on::after{transform:translateX(19px);}
+
+
+/* ================= 播放列表面板：全部收藏到歌单 ================= */
+.pl-collect{
+  border:none;background:rgba(var(--md-accent-color-grey-base-rgb),.10);
+  color:var(--md-accent-color-secondary);font-size:11px;font-weight:600;
+  padding:3px 8px;border-radius:7px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:4px;
+  transition:background .18s ease, transform .18s ease;
+}
+.pl-collect:hover{background:rgba(var(--md-accent-color-grey-base-rgb),.18);transform:scale(1.04);}
+.pl-collect svg{width:14px;height:14px;display:block;fill:none;}
+/* 收藏目标歌单选择列表 */
+.pick-list{display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow:auto;padding-right:2px;}
+.pick-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  border:none;background:rgba(var(--md-accent-color-grey-base-rgb),.08);
+  color:inherit;font-family:inherit;font-size:13px;padding:9px 12px;border-radius:10px;
+  cursor:pointer;text-align:left;transition:background .16s ease;
+}
+.pick-item:hover{background:rgba(var(--md-accent-color-grey-base-rgb),.16);}
+.pick-sub{font-size:11px;opacity:.6;}

@@ -12,6 +12,7 @@ using netHEmusic.Core.Logging;
 using netHEmusic.Core.Playback;
 using netHEmusic.Core.Theme;
 using netHEmusic.Core.Update;
+using netHEmusic.Platform;
 
 namespace netHEmusic.Core;
 
@@ -28,6 +29,8 @@ public static class AppServices
     public static CacheManager Cache { get; private set; } = null!;
     public static UpdateManager Updater { get; private set; } = null!;
     public static PlayerService Player { get; private set; } = null!;
+    /// <summary>6K Labs 直播状态数据源（本地 HTTP 服务，127.0.0.1:9863）。</summary>
+    public static NowPlayingServer? NowPlaying { get; private set; }
     public static ThemeManager Theme { get; private set; } = null!;
     public static LangService Lang { get; private set; } = null!;
     public static SelfRepair SelfRepair { get; private set; } = null!;
@@ -109,6 +112,9 @@ public static class AppServices
         SelfRepair = new SelfRepair(Config);
         Theme = new ThemeManager(Config);
         Player = new PlayerService(Config, Cache);
+        // 6K Labs 直播状态数据源：本地 HTTP 服务（端口被占用会自动放弃，不影响主流程）
+        NowPlaying = new NowPlayingServer(Player);
+        NowPlaying.Start();
         Plugins = new Plugins.PluginService(Config);
 
         // 恢复上次的播放列表（只装载不播放：重启后 dock 与播放列表仍是上次的内容）

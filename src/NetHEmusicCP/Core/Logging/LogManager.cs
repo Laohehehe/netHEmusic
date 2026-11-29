@@ -16,7 +16,8 @@ public static class LogManager
     private static string _fallbackDir = "";
     private static bool _fallbackActive = false;
     private static bool _consoleEnabled = false;
-    private static readonly List<string> _consoleBuffer = new();
+    // 控制台未开时缓存日志；带上级别，开启回放时才能按级别着色
+    private static readonly List<(string Level, string Line)> _consoleBuffer = new();
 
     /// <summary>
     /// 初始化时的错误：非 null 表示主日志目录不可用（权限 / 低完整性进程 / 磁盘满 …）。
@@ -106,8 +107,8 @@ public static class LogManager
             _consoleEnabled = enabled;
             if (enabled)
             {
-                // 把启动缓存回放
-                foreach (var line in _consoleBuffer) Console.WriteLine(line);
+                // 把启动缓存回放（按级别着色）
+                foreach (var (level, line) in _consoleBuffer) WriteConsoleLine(level, line);
                 _consoleBuffer.Clear();
             }
         }
@@ -137,8 +138,30 @@ public static class LogManager
         lock (_lock)
         {
             WriteFile(line);
-            if (_consoleEnabled) { try { Console.WriteLine(line); } catch { } }
-            else _consoleBuffer.Add(line);
+            if (_consoleEnabled) WriteConsoleLine(level, line);
+            else _consoleBuffer.Add((level, line));
+        }
+    }
+
+    /// <summary>控制台整行着色：INFO 用默认色，DEBUG 灰、WARN 黄、ERROR 红；写完恢复原色。</summary>
+    private static void WriteConsoleLine(string level, string line)
+    {
+        ConsoleColor? color = level switch
+        {
+            "DEBUG" => ConsoleColor.DarkGray,
+            "WARN" => ConsoleColor.Yellow,
+            "ERROR" => ConsoleColor.Red,
+            _ => null,   // INFO / 其他：跟随控制台当前前景色
+        };
+        try
+        {
+            if (color.HasValue) Console.ForegroundColor = color.Value;
+            Console.WriteLine(line);
+        }
+        catch { }
+        finally
+        {
+            try { if (color.HasValue) Console.ResetColor(); } catch { }
         }
     }
 

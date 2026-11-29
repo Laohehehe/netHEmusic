@@ -54,6 +54,8 @@ public sealed class PlayerService
     public event Action<string, long>? FrontendCommand;
 
     private volatile bool _frontendPlaying;
+    private volatile int _frontPosMs;           // 网页上报的播放进度（6K Labs / SMTC 等外部消费者要用）
+    private volatile int _frontDurMs;           // 网页上报的当前曲目总时长
     private int _frontendLoadedIndex = -1;      // 已经下发给网页播放器的曲目下标（-1 = 网页还没有音频）
 
     /// <summary>网页重载后调用：网页里的播放器已经清空。</summary>
@@ -97,6 +99,8 @@ public sealed class PlayerService
     public void SetFrontendState(bool playing, long posMs, long durMs)
     {
         _frontendPlaying = playing;
+        _frontPosMs = (int)Math.Clamp(posMs, 0, int.MaxValue);
+        _frontDurMs = (int)Math.Clamp(durMs, 0, int.MaxValue);
         try
         {
             _smtc.PlaybackStatus = playing ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
@@ -174,6 +178,12 @@ public sealed class PlayerService
 
     public bool Playing => FrontendAudio ? _frontendPlaying : (_player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
     public Song? Current => _index >= 0 && _index < _queue.Count ? _queue[_index] : null;
+
+    /// <summary>当前播放进度（毫秒）：前端音频优先用网页上报值，原生播放回退到 MediaPlayer 会话位置。</summary>
+    public long PositionMs => _frontDurMs > 0 ? _frontPosMs : (long)_player.PlaybackSession.Position.TotalMilliseconds;
+
+    /// <summary>当前曲目总时长（毫秒）：优先网页上报，其次歌曲元数据。</summary>
+    public long DurationMs => _frontDurMs > 0 ? _frontDurMs : (Current?.Duration ?? 0);
     public int Index => _index;
     public int Count => _queue.Count;
     public List<Song> Queue => _queue;

@@ -116,6 +116,19 @@ public static class WindowHelper
         return false;   // 交给系统默认处理（进程随之结束）
     }
 
+    // 控制台启动横幅：figlet slant 字体拼的「Laohehehe / NetHemusic」
+    private const string ConsoleAscii = @"    __                    __            __            __
+   / /   ____ _  ____    / /_   ___    / /_   ___    / /_   ___
+  / /   / __ `/ / __ \  / __ \ / _ \  / __ \ / _ \  / __ \ / _ \
+ / /___/ /_/ / / /_/ / / / / //  __/ / / / //  __/ / / / //  __/
+/_____/\__,_/  \____/ /_/ /_/ \___/ /_/ /_/ \___/ /_/ /_/ \___/
+
+    _   __         __     __  __                                      _
+   / | / /  ___   / /_   / / / /  ___    ____ ___   __  __   _____   (_)  _____
+  /  |/ /  / _ \ / __/  / /_/ /  / _ \  / __ `__ \ / / / /  / ___/  / /  / ___/
+ / /|  /  /  __// /_   / __  /  /  __/ / / / / / // /_/ /  (__  )  / /  / /__
+/_/ |_/   \___/ \__/  /_/ /_/   \___/ /_/ /_/ /_/ \__,_/  /____/  /_/   \___/";
+
     public static void ShowConsole(bool on)
     {
         try
@@ -130,6 +143,15 @@ public static class WindowHelper
                     SetConsoleCtrlHandler(_ctrlHandler, true);
                     _consoleOpen = true;
                     try { Console.Title = "netHEmusic 实时日志"; } catch { }
+                    try
+                    {
+                        Console.WriteLine();
+                        Console.ForegroundColor = ConsoleColor.Cyan;
+                        Console.WriteLine(ConsoleAscii);
+                        Console.ResetColor();
+                        Console.WriteLine();
+                    }
+                    catch { }
                     Console.WriteLine("提示：关闭本窗口会同时结束 netHEmusic（Windows 规则，拦不住）；日志同时全部写入 log.txt");
                 }
                 LogManager.SetConsoleEnabled(true);   // 会把开启之前的启动日志一并回放
