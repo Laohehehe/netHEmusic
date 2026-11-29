@@ -513,6 +513,12 @@
     if (!force && now - AU.lastPost < 900) return;      // 限流：约 1 次/秒
     AU.lastPost = now;
     NE.post({ type: 'audio_state', playing: AU.playing, pos: Math.round(AU.posMs), dur: Math.round(AU.durMs) });
+    // 6K Labs Amuse：歌词行同步。前端音频模式下 C# 的 MediaPlayer 没有音源、不会发 position 消息，
+    // 所以这里跟着「音频状态上报」（约 1 次/秒）按本地进度推进。
+    try {
+      var curA = nowPlaying || queue[playingIndex];
+      if (curA && curA.Id && AU.playing) { ensureAmbientLyric(curA.Id); ambientLyricTick(AU.posMs || 0); }
+    } catch (eAmb) { }
   }
   // 交叉淡化：新曲从 0 淡入、旧曲同步淡出，xfade 秒后关掉旧曲
   function auCrossfadeTo(url, startMs) {
@@ -2841,6 +2847,56 @@ function applyPerfAnim(s) {
 
   // 旧的 go('lyric') 也走全窗口歌词页
   async function goLyric() { return openNowPlaying(); }
+  // ---- 新建歌单：输入名称 → 调 playlist/create → 回到我的歌单刷新 ----
+  function createPlaylistDialog() {
+    var mask = el('div','modal-mask');
+    mask.innerHTML = '<div class="modal-card" role="dialog" aria-modal="true">'
+      + '<div class="modal-head"><span class="modal-dot"></span><h3>新建歌单</h3></div>'
+      + '<div class="modal-body"><p>输入歌单名称（最多 40 个字）：</p>'
+      + '<input class="modal-input" type="text" maxlength="40" placeholder="歌单名称" autocomplete="off"></div>'
+      + '<div class="modal-foot"><button class="action-btn ghost" data-x="cancel">取消</button>'
+      + '<button class="action-btn" data-x="ok">创建</button></div></div>';
+    document.body.appendChild(mask);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { mask.classList.add('show'); }); });
+    var input = mask.querySelector('.modal-input');
+    function close() {
+      mask.classList.remove('show');
+      setTimeout(function () { try { document.body.removeChild(mask); } catch (e) { } }, 240);
+    }
+    function submit() {
+      var name = (input.value || '').trim();
+      if (!name) { toast('请输入歌单名称'); try { input.focus(); } catch (e) { } return; }
+      close();
+      createPlaylist(name);
+    }
+    mask.querySelector('[data-x=cancel]').onclick = close;
+    mask.querySelector('[data-x=ok]').onclick = submit;
+    input.onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); submit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    };
+    mask.onclick = function (e) { if (e.target === mask) close(); };
+    setTimeout(function () { try { input.focus(); } catch (e) { } }, 260);
+  }
+
+  async function createPlaylist(name) {
+    try {
+      var args = { name: name, privacy: '0' };
+      var r = await NE.api('playlist/create', args, true);
+      var code = r && (r.code || (r.data && r.data.code));
+      if (code !== 200) {
+        r = await NE.api('playlist/create', args);
+        code = r && (r.code || (r.data && r.data.code));
+      }
+      var ok = code === 200 || (r && (r.playlist || r.id));
+      if (!ok) throw new Error((r && r.message) ? r.message : ('code=' + code));
+      toast('歌单《' + name + '》已创建');
+      if (curView === 'liked') go('liked');
+    } catch (e) {
+      toast('创建歌单失败: ' + (e && e.message ? e.message : e));
+    }
+  }
+
   // 我的歌单：登录后展示账号下的歌单（创建 + 收藏）
   async function goLiked() {
     loading();
@@ -2857,6 +2913,13 @@ function applyPerfAnim(s) {
         const r = await NE.userPlaylist(uid, 200);
         const list = (r && r.playlist) || [];
         const sub = (r && r.playlist && r.playlist.length) ? '' : '';
+        // 新建歌单按钮
+        const row = el('div','action-row');
+        const nb = el('button','action-btn','新建歌单');
+        nb.type = 'button';
+        nb.onclick = createPlaylistDialog;
+        row.appendChild(nb);
+        html.appendChild(row);
         html.appendChild(el('p','muted','共 ' + list.length + ' 个歌单'));
         const grid = el('div','pl-grid');
         list.forEach(p => grid.appendChild(playlistCard(p, true)));
@@ -3700,6 +3763,23 @@ function applyPerfAnim(s) {
     ]));
     html.appendChild(group('语言', [ sel('界面语言','language', s.language, zhOpts('language', ['zh_cn','en_US'])) ]));
     html.appendChild(group('通知', [ sw('下载完成通知','toast', s.toast) ]));
+    html.appendChild(group('6K Labs', [
+      sw('启用本机状态服务', 'ui_6klabs', cfgGet(s, 'ui_6klabs', 'true') !== 'false'),
+      sw('用当前歌词替换歌手名（Amuse 歌词显示）', 'ui_6klabs_lyric', cfgBool(s, 'ui_6klabs_lyric', false)),
+      (function () {
+        var r = el('div', 'set-row');
+        r.appendChild(el('label', '', '6K Labs Amuse 面板'));
+        var b = el('button', 'action-btn', '打开 6K Labs');
+        b.type = 'button';
+        b.onclick = function (e) {
+          e.stopPropagation();
+          NE.post({ type: 'open_url', url: 'https://6klabs.com/dashboard/widgets/amuse' });
+        };
+        r.appendChild(b);
+        return r;
+      })(),
+      hint('调整教程：① 保持本软件运行（服务在后台提供播放状态）；② 打开 6K Labs 的 Amuse 面板；③「音乐服务」选择 Pear Desktop；④ 复制 OBS Setup 里 Browser Source URL；⑤ 到 OBS 添加「浏览器源」，把该链接粘贴进输入框。若同时运行 BetterNCM-6K-Labs，请关掉其中一个 —— 端口 9863 只能被一个程序占用。')
+    ]));
     html.appendChild(group('高级', [
       feedbackRow(),
       sw('显示帧率','ui_fps', cfgBool(s,'ui_fps',false)),
@@ -3851,6 +3931,60 @@ function applyPerfAnim(s) {
       renderQueue();                          // 刷新播放列表高亮
     }
   });
+  // 新版接口对部分歌曲的 lrc.lyric 返回「每行一个 JSON」的歌词（{"t":毫秒,"c":[{"tx":"字"}]}），
+  // 歌词页的 parseLrc 只认 [mm:ss] 文本，这里给 6K Labs 的歌词上报单独做个兼容解析。
+  function parseAnyLyric(txt) {
+    var out = [];
+    try {
+      String(txt || '').split('\n').forEach(function (line) {
+        var s = line.trim(); if (!s) return;
+        if (s.charAt(0) === '{') {
+          try {
+            var j = JSON.parse(s);
+            if (j && typeof j.t === 'number') {
+              var t = (j.c || []).map(function (u) { return (u && u.tx) || ''; }).join('');
+              if (t) out.push({ t: j.t, s: t });
+            }
+            return;
+          } catch (e) { }
+        }
+        var m = s.match(/^\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]\s*(.*)$/);
+        if (m) {
+          var ms = parseInt(m[1], 10) * 60000 + parseInt(m[2], 10) * 1000 + (m[3] ? parseInt((m[3] + '00').slice(0, 3), 10) : 0);
+          var text = m[4] || '';
+          if (text) out.push({ t: ms, s: text });
+        }
+      });
+      out.sort(function (a, b) { return a.t - b.t; });
+    } catch (e) { }
+    return out;
+  }
+
+  // ---- 6K Labs Amuse：把当前歌词行同步给 C#（设置开启后 Amuse 的歌手位置显示歌词）----
+  // 歌词页没打开也要有：这里独立缓存一份「环境歌词」，按播放进度算当前行，换行才上报。
+  var ambLyric = { songId: 0, lines: [], idx: -1 };
+  async function ensureAmbientLyric(songId) {
+    if (!songId || ambLyric.songId === songId) return;
+    ambLyric.songId = songId; ambLyric.lines = []; ambLyric.idx = -1;
+    NE.post({ type: 'lyric_line', text: '' });
+    try {
+      var r = await NE.lyric(songId);
+      if (ambLyric.songId !== songId) return;      // 加载期间换歌了，丢弃
+      var raw = (r && r.lrc && r.lrc.lyric) || '';
+      // 混合格式：元信息是 JSON 行、正文是 LRC 行，逐行识别后合并
+      ambLyric.lines = parseAnyLyric(raw);
+    } catch (e) { }
+  }
+  function ambientLyricTick(ms) {
+    if (!ambLyric.lines.length) return;
+    var idx = -1;
+    for (var i = 0; i < ambLyric.lines.length; i++) {
+      if (ambLyric.lines[i].t <= ms) idx = i; else break;
+    }
+    if (idx === ambLyric.idx) return;             // 同一行不重复上报
+    ambLyric.idx = idx;
+    NE.post({ type: 'lyric_line', text: idx >= 0 ? (ambLyric.lines[idx].s || '') : '' });
+  }
   NE.on('position', function(d){
     $('#pl-cur').textContent=fmt(d.pos||0); if(d.dur){ $('#pl-dur').textContent=fmt(d.dur); }
     $('#pl-fill').style.width=(d.dur?Math.min(100,(d.pos||0)/d.dur*100):0)+'%';
@@ -3862,6 +3996,9 @@ function applyPerfAnim(s) {
     if (f) f.style.width = (d.dur ? Math.min(100, (d.pos||0)/d.dur*100) : 0) + '%';
     if (c) c.textContent = fmt(d.pos||0);
     if (u && d.dur) u.textContent = fmt(d.dur);
+    // 6K Labs Amuse：歌词行同步（与歌词页开没开无关）
+    var curA = nowPlaying || queue[playingIndex];
+    if (curA && curA.Id) { ensureAmbientLyric(curA.Id); ambientLyricTick(d.pos || 0); }
   });
   // 只有「下载」类提示受设置里的「下载完成通知」开关控制，其它提示（错误、分享成功等）照常弹
   NE.on('toast', function(d){
@@ -4048,7 +4185,12 @@ function applyPerfAnim(s) {
   // 播放列表「全部收藏到歌单」按钮
   (function initCollectBtn() {
     var b = $('#plpanel-collect'); if (!b) return;
-    b.innerHTML = SVG.heart;
+    // 图标：文件夹中间一个 +；后面跟文字「收藏全部到歌单」
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+      + '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.1a2 2 0 0 1 1.6.8l1 1.4h7.3A2.5 2.5 0 0 1 21 9.7v9.3A2.5 2.5 0 0 1 18.5 21h-13A2.5 2.5 0 0 1 3 18.5z"/>'
+      + '<line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/>'
+      + '</svg><span>收藏全部到歌单</span>';
+    b.title = '收藏全部到歌单';
     b.onclick = function (e) { e.stopPropagation(); collectAllToPlaylist(); };
   })();
 

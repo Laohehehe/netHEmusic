@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using netHEmusic.Core;
 using netHEmusic.Core.Logging;
 using netHEmusic.Core.Playback;
 
@@ -26,6 +27,11 @@ public sealed class NowPlayingServer : IDisposable
 
     /// <summary>服务是否正在监听（供设置页/日志展示）。</summary>
     public bool Running => _listener != null;
+
+    /// <summary>前端上报的当前歌词行（设置「用当前歌词替换歌手名」开启时写进 track.author）。</summary>
+    public string LyricLine { get; private set; } = "";
+
+    public void SetLyric(string text) => LyricLine = text ?? "";
 
     public void Start()
     {
@@ -129,7 +135,7 @@ public sealed class NowPlayingServer : IDisposable
             },
             track = new
             {
-                author = has ? s!.ArtistsName : "",
+                author = LyricAuthor(has ? s!.ArtistsName : ""),
                 title = has ? s!.Title : "",
                 album = has ? s!.AlbumName : "",
                 cover = has ? s!.PicUrl : "",
@@ -143,6 +149,17 @@ public sealed class NowPlayingServer : IDisposable
             },
         };
         return JsonSerializer.Serialize(payload);
+    }
+
+    /// <summary>设置「用当前歌词替换歌手名」时，把 artist 位置换成当前歌词行；无歌词回退歌手名。</summary>
+    private string LyricAuthor(string artist)
+    {
+        bool on;
+        try { on = !AppServices.Config.Get("App", "ui_6klabs_lyric", "false").Equals("false", StringComparison.OrdinalIgnoreCase); }
+        catch { return artist; }
+        if (!on) return artist;
+        var line = LyricLine;
+        return string.IsNullOrWhiteSpace(line) ? artist : line;
     }
 
     /// <summary>6K 的 repeatType 只有 NONE / ALL / ONE 三档；本项目 order/random/single 映射过去。</summary>

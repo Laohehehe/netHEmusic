@@ -946,12 +946,13 @@ html.liquid .qual-menu{
 .pl-collect{
   border:none;background:rgba(var(--md-accent-color-grey-base-rgb),.10);
   color:var(--md-accent-color-secondary);font-size:11px;font-weight:600;
-  padding:3px 8px;border-radius:7px;cursor:pointer;
-  display:inline-flex;align-items:center;gap:4px;
+  padding:4px 10px;border-radius:8px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;
   transition:background .18s ease, transform .18s ease;
 }
 .pl-collect:hover{background:rgba(var(--md-accent-color-grey-base-rgb),.18);transform:scale(1.04);}
-.pl-collect svg{width:14px;height:14px;display:block;fill:none;}
+.pl-collect svg{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+.pl-collect span{white-space:nowrap;line-height:1;}
 /* 收藏目标歌单选择列表 */
 .pick-list{display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow:auto;padding-right:2px;}
 .pick-item{
@@ -962,3 +963,13 @@ html.liquid .qual-menu{
 }
 .pick-item:hover{background:rgba(var(--md-accent-color-grey-base-rgb),.16);}
 .pick-sub{font-size:11px;opacity:.6;}
+
+/* ================= 新建歌单弹窗的输入框 ================= */
+.modal-input{
+  width:100%;box-sizing:border-box;margin-top:4px;
+  background:rgba(var(--md-accent-color-grey-base-rgb),.10);
+  border:1px solid rgba(var(--md-accent-color-grey-base-rgb),.18);
+  border-radius:10px;color:inherit;font-family:inherit;font-size:14px;
+  padding:10px 12px;outline:none;transition:border-color .16s ease;
+}
+.modal-input:focus{border-color:var(--md-accent-color);}

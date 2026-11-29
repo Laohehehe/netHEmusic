@@ -137,6 +137,24 @@ public sealed partial class MainWindow
                         break;
                     }
                 case "open_repo": OpenRepo(doc); break;
+                case "lyric_line":
+                    {
+                        // 前端上报当前歌词行 → 6K Labs 的 artist 位置可以当歌词显示
+                        var lt = doc.TryGetProperty("text", out var ltv) ? ltv.GetString() ?? "" : "";
+                        AppServices.NowPlaying?.SetLyric(lt);
+                        break;
+                    }
+                case "open_url":
+                    {
+                        // 白名单：只允许打开 6K Labs 的 Amuse 面板，前端依旧不能传任意地址
+                        var ou = doc.TryGetProperty("url", out var ouv) ? ouv.GetString() ?? "" : "";
+                        if (ou.StartsWith("https://6klabs.com/dashboard/widgets/amuse", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { Process.Start(new ProcessStartInfo(ou) { UseShellExecute = true }); LogManager.Log("打开 6K Labs: " + ou); }
+                            catch (Exception oe) { LogManager.Error("打开 6K Labs 失败: " + oe.Message); }
+                        }
+                        break;
+                    }
                 case "get_settings": HandleGetSettings(); break;
                 case "pick_folder": PickFolder(doc); break;
                 case "open_folder": OpenDownloadDir(); break;

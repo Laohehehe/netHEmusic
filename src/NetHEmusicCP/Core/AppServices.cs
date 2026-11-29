@@ -114,7 +114,8 @@ public static class AppServices
         Player = new PlayerService(Config, Cache);
         // 6K Labs 直播状态数据源：本地 HTTP 服务（端口被占用会自动放弃，不影响主流程）
         NowPlaying = new NowPlayingServer(Player);
-        NowPlaying.Start();
+        // 设置里「6K Labs → 启用本机状态服务」默认开；关掉则完全不监听端口
+        if (!Config.Get("App", "ui_6klabs", "true").Equals("false", StringComparison.OrdinalIgnoreCase)) NowPlaying.Start();
         Plugins = new Plugins.PluginService(Config);
 
         // 恢复上次的播放列表（只装载不播放：重启后 dock 与播放列表仍是上次的内容）

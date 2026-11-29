@@ -148,6 +148,10 @@ public sealed partial class MainWindow
                 AppServices.Config.Set("App", "ui_console", b ? "true" : "false");
                 WindowHelper.ShowConsole(b);
                 break;
+            case "ui_6klabs":       // 6K Labs 本机状态服务开关（端口 9863）
+                AppServices.Config.Set("App", "ui_6klabs", b ? "true" : "false");
+                try { if (b) AppServices.NowPlaying?.Start(); else AppServices.NowPlaying?.Dispose(); } catch { }
+                break;
             case "updateSource": AppServices.Config.Set("Update", "source", value); break;
             case "proxy": AppServices.Config.Set("Network", "proxy", value); break;
             case "language": AppServices.Lang.SetLanguage(value); AppServices.Config.Language = value; PushLang(); break;
