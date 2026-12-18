@@ -121,6 +121,9 @@ public partial class App : Application
         //      否则系统媒体卡片与任务栏会显示“未知应用”。
         Platform.AppIdentity.EnsureRegistered();
 
+        // 1.1b) 管理员身份：按配置在启动时生效（管理员开关开着且当前非管理员 → 以管理员身份重启）
+        try { Platform.StartupManager.ElevateAtStartIfNeeded(); } catch (Exception ex) { LogManager.Debug("管理员身份检查失败: " + ex.Message); }
+
         var cmd = Environment.GetCommandLineArgs();
         bool debuggerMode = cmd.Any(a => a.Equals("-debugger", StringComparison.OrdinalIgnoreCase));
 

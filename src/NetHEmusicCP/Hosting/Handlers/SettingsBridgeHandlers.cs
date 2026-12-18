@@ -57,6 +57,7 @@ public sealed partial class MainWindow
             ["repoGithub"] = "https://github.com/" + AppServices.Config.UpdateRepo,
             ["repoGitee"] = "https://gitee.com/" + AppServices.Config.UpdateGiteeRepo,
             ["toast"] = AppServices.Config.Get("App", "toast", "true").Equals("true", StringComparison.OrdinalIgnoreCase),
+            ["isAdmin"] = StartupManager.IsElevated(),
             ["version"] = AppServices.Version,
 #if DEBUG
             // 仅 Debug（dev）构建：网页顶栏据此显示「当前运行版本为Dev」胶囊；Release 构建里没有这个字段
@@ -109,6 +110,28 @@ public sealed partial class MainWindow
                 AppServices.Config.Set("App", "ui_devtools", b ? "true" : "false");
                 ApplyDevTools();
                 break;
+            case "ui_autostart":        // 开机自动启动（性能区）
+                AppServices.Config.Set("App", "ui_autostart", b ? "true" : "false");
+                StartupManager.ApplyAutoStart();
+                break;
+            case "ui_autostart_high":   // 以高优先级启动（开机自动启动的子选项）
+                AppServices.Config.Set("App", "ui_autostart_high", b ? "true" : "false");
+                StartupManager.ApplyAutoStart();
+                break;
+            case "ui_run_admin":        // 以管理员身份运行（高级区）
+                AppServices.Config.Set("App", "ui_run_admin", b ? "true" : "false");
+                StartupManager.ApplyAutoStart();
+                break;
+            case "ui_global_hotkey":    // 全局快捷键开关（快捷键区）
+                AppServices.Config.Set("App", "ui_global_hotkey", b ? "true" : "false");
+                if (b)
+                {
+                    // 开全局快捷键 → 自动强制“以管理员身份运行”
+                    AppServices.Config.Set("App", "ui_run_admin", "true");
+                    StartupManager.ApplyAutoStart();
+                }
+                try { GlobalHotkeys.Reapply(); } catch { }
+                break;
             default:
                 // 前端自定义设置：fx_* / ui_* 原样落到 [App] 段。
                 // 以后新增这类设置项只改前端即可，不用改 C#、不用重编译。
@@ -125,6 +148,8 @@ public sealed partial class MainWindow
                     LogManager.Debug("自定义设置: " + key + "=" + value);
                     if (key.StartsWith("dl_", StringComparison.OrdinalIgnoreCase))
                     { try { _lyricWin?.ApplySettings(); } catch { } }   // 桌面歌词外观即时生效
+                    if (key.StartsWith("hk_g_", StringComparison.OrdinalIgnoreCase))
+                    { try { GlobalHotkeys.Reapply(); } catch { } }       // 全局快捷键改绑 → 重新注册系统热键
                 }
                 break;
             case "downloadDir": try { if (!string.IsNullOrWhiteSpace(value)) AppServices.Config.DownloadDir = value; } catch { } break;

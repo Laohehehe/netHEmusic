@@ -73,7 +73,15 @@ public sealed partial class MainWindow : Window
         catch (Exception e) { LogManager.Debug("标题栏: " + e.Message); }
         WindowHelper.ApplyBackdrop(this, AppServices.Config.Mica, AppServices.Theme.IsDark, AppServices.Config.Get("App", "ui_material", "acrylic"));
         // 隐藏标题栏的系统菜单（右键 / Alt+Space）
-        try { WindowMenuBlocker.Attach(WinRT.Interop.WindowNative.GetWindowHandle(this)); } catch (Exception ex) { LogManager.Debug("Attach 标题栏菜单屏蔽失败: " + ex.Message); }
+        try
+        {
+            var hwndForHooks = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            WindowMenuBlocker.Attach(hwndForHooks);
+            // 全局快捷键：热键触发 → 转给前端 runHotkey（与窗口内快捷键同一个入口）
+            GlobalHotkeys.OnHotkey = action => { try { PostToWeb(new { type = "hotkey", action }); } catch { } };
+            GlobalHotkeys.Attach(hwndForHooks);
+        }
+        catch (Exception ex) { LogManager.Debug("Attach 标题栏菜单屏蔽失败: " + ex.Message); }
 
         AppServices.OnThemeApplied = () => { try { ApplyNativeTheme(); } catch { } PushTheme(); };
         // 上次开着控制台就继续开着（设置→高级）

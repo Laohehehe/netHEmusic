@@ -2650,9 +2650,14 @@ function applyPerfAnim(s) {
       e.preventDefault(); e.stopPropagation();
       if (e.key === 'Escape') { stopRecord(false); return; }
       if (e.key === 'Backspace') { stopRecord(true, HK_OFF); return; }   // Backspace = 关闭该快捷键
+      if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.shiftKey) {  // Enter = 保存刚录的组合键
+        if (hkRecording.pending) stopRecord(true, hkRecording.pending);
+        return;
+      }
       var name = evKeyName(e);
       if (!name || name === 'Ctrl' || name === 'Alt' || name === 'Shift') return;   // 只按了修饰键，等真正的键
-      stopRecord(true, name);
+      hkRecording.pending = name;
+      hkRecording.btn.textContent = name + '（Enter 保存）';
       return;
     }
     if (isTyping(e.target)) return;
@@ -2668,13 +2673,15 @@ function applyPerfAnim(s) {
     rec.btn.classList.remove('rec');
     if (commit && name) {
       var off = (name === HK_OFF);
-      hotkeys[rec.key] = off ? '' : name;
+      if (!rec.global) hotkeys[rec.key] = off ? '' : name;   // 软件内键才进 hotkeys（全局键由 C# 注册）
       NE.setSetting(rec.key, off ? HK_OFF : name);
-      rec.btn.textContent = off ? '已关闭' : name;
+      applyLiveSetting(rec.key, off ? HK_OFF : name);
+      rec.btn.textContent = off ? (rec.global ? '未设置' : '已关闭') : name;
       rec.btn.classList.toggle('off', off);
     } else {
-      var cur = hotkeys[rec.key];
-      rec.btn.textContent = cur ? cur : '已关闭';
+      var cur = rec.global ? String(cfgGet(appSettings, rec.key, '') || '') : hotkeys[rec.key];
+      if (cur === HK_OFF) cur = '';
+      rec.btn.textContent = cur ? cur : (rec.global ? '未设置' : '已关闭');
       rec.btn.classList.toggle('off', !cur);
     }
   }
@@ -3680,35 +3687,127 @@ function applyPerfAnim(s) {
         sw('显示下一句 / 译文','dl_show_sub', cfgBool(s,'dl_show_sub',true))
       ])
     ]));
-    // ---- 快捷键（可自定义）----
+    // ---- 以管理员身份运行：切换后弹窗提示重启；全局快捷键开时强制开启并置灰 ----
+    function adminRow() {
+      var r = el('div','set-row');
+      r.appendChild(el('label','','以管理员身份运行'));
+      var t = el('div','set-switch' + (cfgBool(s,'ui_run_admin',false) ? ' on' : ''));
+      t.setAttribute('data-key','ui_run_admin');
+      t.title = '以管理员身份运行';
+      if (cfgBool(s, 'ui_global_hotkey', false)) {
+        t.classList.add('locked');
+        t.title = '全局快捷键开启时，必须以管理员身份运行';
+      }
+      t.onclick = function () {
+        if (t.classList.contains('locked')) { toast('全局快捷键开启时，必须以管理员身份运行'); return; }
+        var on = !t.classList.contains('on');
+        t.classList.toggle('on', on);
+        NE.setSetting('ui_run_admin', on ? 'true' : 'false');
+        applyLiveSetting('ui_run_admin', on ? 'true' : 'false');
+        if (on && !s.isAdmin) showAdminRestartDialog();
+      };
+      r.appendChild(t);
+      return r;
+    }
+    // 管理员设置切换后的重启提示：手动重启 / 重启（强调色）
+    function showAdminRestartDialog() {
+      var mask = el('div','modal-mask');
+      mask.innerHTML = '<div class="modal-card" role="dialog" aria-modal="true">'
+        + '<div class="modal-head"><span class="modal-dot"></span><h3>以管理员身份运行</h3></div>'
+        + '<div class="modal-body"><p>该设置需要重启软件后生效，是否现在重启？</p></div>'
+        + '<div class="modal-foot"><button class="action-btn ghost" data-x="manual">手动重启</button>'
+        + '<button class="action-btn" data-x="restart">重启</button></div></div>';
+      document.body.appendChild(mask);
+      requestAnimationFrame(function () { requestAnimationFrame(function () { mask.classList.add('show'); }); });
+      function close() { mask.classList.remove('show'); setTimeout(function () { try { document.body.removeChild(mask); } catch (e) { } }, 240); }
+      mask.querySelector('[data-x=manual]').onclick = close;
+      mask.querySelector('[data-x=restart]').onclick = function () { close(); NE.post({ type: 'restart_app', mode: 'admin' }); };
+      mask.onclick = function (e) { if (e.target === mask) close(); };
+    }
+
+    // ---- 快捷键（可自定义）：软件内 + 全局两列 ----
     function hotkeyGroup() {
       var g = el('div','set-group');
       // 这个分组是手工拼的、不走 group()，所以要自己登记到顶栏导航里，否则 set-mode 下没有「快捷键」跳转按钮
       g.id = 'setg-' + navItems.length;
       navItems.push({ id: g.id, t: '快捷键' });
       g.appendChild(el('h3','','快捷键'));
+
+      // 全局快捷键开关（打开后自动强制「以管理员身份运行」并置灰该开关）
+      var gOn = cfgBool(s, 'ui_global_hotkey', false);
+      var gRow = el('div','set-row');
+      gRow.appendChild(el('label','','全局快捷键（软件失焦时也生效）'));
+      var gSw = el('div','set-switch' + (gOn ? ' on' : ''));
+      gSw.setAttribute('data-key','ui_global_hotkey');
+      gSw.onclick = function () {
+        var on = !gSw.classList.contains('on');
+        gSw.classList.toggle('on', on);
+        NE.setSetting('ui_global_hotkey', on ? 'true' : 'false');
+        applyLiveSetting('ui_global_hotkey', on ? 'true' : 'false');
+        var aSw = document.querySelector('.set-switch[data-key="ui_run_admin"]');
+        if (on) {
+          if (aSw) { aSw.classList.add('on','locked'); aSw.title = '全局快捷键开启时，必须以管理员身份运行'; }
+          NE.setSetting('ui_run_admin', 'true'); applyLiveSetting('ui_run_admin', 'true');
+          if (!s.isAdmin) showAdminRestartDialog();
+        } else if (aSw) {
+          aSw.classList.remove('locked'); aSw.title = '以管理员身份运行';
+        }
+      };
+      gRow.appendChild(gSw);
+      g.appendChild(gRow);
+
+      // 头区一行说明：区分软件内 / 全局两列胶囊（不做表格）
+      g.appendChild(el('p','muted','每行右侧两个胶囊：左边是「软件内快捷键」（仅本软件前台时生效），右边是「全局快捷键」（软件失焦时也生效）。'));
+
+      var GLOBAL_NA = { hk_lyric: 1, hk_close: 1 };   // 这两个动作不支持全局快捷键
       Object.keys(HK_LABELS).forEach(function (key) {
-        var r = el('div','set-row');
-        r.appendChild(el('label','', HK_LABELS[key]));
+        var row = el('div','set-row');
+        row.appendChild(el('label','', HK_LABELS[key]));
+
+        // 软件内快捷键
         var b = el('button','hk-btn' + (hotkeys[key] ? '' : ' off'), hotkeys[key] || '已关闭');
         b.onclick = function (e) {
           e.stopPropagation();
           if (hkRecording) stopRecord(false);
-          hkRecording = { key: key, btn: b };
-          b.classList.add('rec'); b.textContent = '按下按键…（Esc 取消）';
+          hkRecording = { key: key, btn: b, global: false, pending: '' };
+          b.classList.add('rec'); b.textContent = '按下按键…';
         };
+        row.appendChild(b);
+
+        // 全局快捷键（歌词页两个动作不可用）
+        var gk = 'hk_g_' + key.slice(3);   // hk_play → hk_g_play
+        if (GLOBAL_NA[key]) {
+          var dis = el('button','hk-btn off disabled','不可用');
+          dis.disabled = true;
+          dis.title = '该动作不支持全局快捷键';
+          dis.onclick = function (e) { e.stopPropagation(); };
+          row.appendChild(dis);
+        } else {
+          var gv = String(cfgGet(s, gk, '') || '');
+          if (gv === HK_OFF) gv = '';
+          var gb = el('button','hk-btn' + (gv ? '' : ' off'), gv || '未设置');
+          gb.onclick = function (e) {
+            e.stopPropagation();
+            if (hkRecording) stopRecord(false);
+            hkRecording = { key: gk, btn: gb, global: true, pending: '' };
+            gb.classList.add('rec'); gb.textContent = '按下按键…';
+          };
+          row.appendChild(gb);
+        }
+
+        // 重置：软件内恢复默认；全局清空
         var rst = el('button','hk-reset','重置');
         rst.onclick = function (e) {
           e.stopPropagation();
           hotkeys[key] = HK_DEFAULTS[key];
           NE.setSetting(key, HK_DEFAULTS[key]);
-          b.textContent = HK_DEFAULTS[key];
-          b.classList.remove('off');
+          b.textContent = HK_DEFAULTS[key]; b.classList.remove('off');
+          if (!GLOBAL_NA[key]) { NE.setSetting(gk, ''); applyLiveSetting(gk, ''); }
         };
-        r.appendChild(b); r.appendChild(rst);
-        g.appendChild(r);
+        row.appendChild(rst);
+        g.appendChild(row);
       });
-      g.appendChild(el('p','muted','点按键框后按下组合键即可重新绑定；录制时按 Backspace = 关闭这一项，Esc = 取消录制，右侧「重置」恢复默认。'));
+      g.appendChild(el('p','muted','点按键框后按下组合键即可重新绑定；录制时按 Backspace = 关闭这一项，Esc = 取消录制，右侧「重置」恢复默认。按 Enter 保存快捷键设置。'));
       return g;
     }
     html.appendChild(hotkeyGroup());
@@ -3725,6 +3824,11 @@ function applyPerfAnim(s) {
     if (!(bgBlurAmt >= 0)) bgBlurAmt = 30;
     html.appendChild(group('性能', [
       sw('GPU 加速（硬件渲染，改动需重启）','perf_gpu', cfgBool(s, 'perf_gpu', true)),
+      // 开机自动启动 + 子选项「以高优先级启动」（登录时最高权限启动 + 进程优先级 High）
+      masterSw('开机自动启动','ui_autostart', cfgBool(s, 'ui_autostart', false), [
+        sw('以高优先级启动','ui_autostart_high', cfgBool(s, 'ui_autostart_high', false)),
+        hint('以高优先级启动：登录时通过任务计划程序以最高权限启动本软件，并把进程优先级设为「高」（HIGH_PRIORITY_CLASS）。')
+      ]),
       masterSw('界面动画总开关','perf_anim', cfgBool(s, 'perf_anim', true), [
         sel('动画速率','perf_anim_ease', animEase, [
           { v: 'smooth', t: '平滑（默认）' }, { v: 'sharp', t: '急促' }, { v: 'gentle', t: '温和' },
@@ -3782,6 +3886,7 @@ function applyPerfAnim(s) {
     ]));
     html.appendChild(group('高级', [
       feedbackRow(),
+      adminRow(),
       sw('显示帧率','ui_fps', cfgBool(s,'ui_fps',false)),
       sw('显示控制台','ui_console', cfgBool(s,'ui_console',false)),
       sw('开发者工具（F12 打开）','ui_devtools', cfgBool(s,'ui_devtools',false))
@@ -3959,6 +4064,9 @@ function applyPerfAnim(s) {
     } catch (e) { }
     return out;
   }
+
+  // 全局快捷键（C# RegisterHotKey 触发）→ 与窗口内快捷键走同一个 runHotkey
+  NE.on('hotkey', function (d) { if (d && d.action) { try { runHotkey(String(d.action)); } catch (e) { } } });
 
   // ---- 6K Labs Amuse：把当前歌词行同步给 C#（设置开启后 Amuse 的歌手位置显示歌词）----
   // 歌词页没打开也要有：这里独立缓存一份「环境歌词」，按播放进度算当前行，换行才上报。

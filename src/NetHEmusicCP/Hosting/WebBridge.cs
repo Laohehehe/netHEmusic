@@ -264,6 +264,13 @@ public sealed partial class MainWindow
                 case "desktop_lyric": SetDesktopLyric(doc.TryGetProperty("on", out var dlOn) && dlOn.ValueKind == JsonValueKind.True); break;
                 case "set_setting": HandleSetSetting(doc); break;
                 case "app_exit": App.ExitApp(); break;   // 与托盘「退出」同一条路径（验证/自动化用）
+                case "restart_app":
+                    {
+                        var rmode = doc.TryGetProperty("mode", out var rmv) ? rmv.GetString() ?? "" : "";
+                        if (rmode.Equals("admin", StringComparison.OrdinalIgnoreCase)) StartupManager.RestartAsAdmin();
+                        else StartupManager.Restart();
+                        break;
+                    }
                 // 离线播放：告知前端哪些歌已经缓存到本地（断网时未缓存的置灰）
                 // 前端上报在线/离线（navigator.onLine）：离线时 C# 侧不做预取/缓存/重试，避免请求风暴
                 case "net_state":

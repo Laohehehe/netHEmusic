@@ -973,3 +973,8 @@ html.liquid .qual-menu{
   padding:10px 12px;outline:none;transition:border-color .16s ease;
 }
 .modal-input:focus{border-color:var(--md-accent-color);}
+
+/* ================= 快捷键全局列 / 锁定开关 ================= */
+.hk-btn.disabled{opacity:.4;cursor:not-allowed;}
+.hk-btn + .hk-btn{margin-left:8px;}
+.set-switch.locked{opacity:.45;cursor:not-allowed;}
