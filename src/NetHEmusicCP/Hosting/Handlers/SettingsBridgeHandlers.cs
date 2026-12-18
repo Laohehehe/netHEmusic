@@ -122,6 +122,10 @@ public sealed partial class MainWindow
                 AppServices.Config.Set("App", "ui_run_admin", b ? "true" : "false");
                 StartupManager.ApplyAutoStart();
                 break;
+            case "ui_smtc_lyric":       // 歌词投送至 SMTC（替代歌手）
+                AppServices.Config.Set("App", "ui_smtc_lyric", b ? "true" : "false");
+                try { AppServices.Player.RefreshSmtcMeta(); } catch { }
+                break;
             case "ui_global_hotkey":    // 全局快捷键开关（快捷键区）
                 AppServices.Config.Set("App", "ui_global_hotkey", b ? "true" : "false");
                 if (b)

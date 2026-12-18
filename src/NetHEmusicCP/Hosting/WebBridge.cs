@@ -139,9 +139,10 @@ public sealed partial class MainWindow
                 case "open_repo": OpenRepo(doc); break;
                 case "lyric_line":
                     {
-                        // 前端上报当前歌词行 → 6K Labs 的 artist 位置可以当歌词显示
+                        // 前端上报当前歌词行 → 6K Labs 的 artist 位置 / SMTC 的歌手位置可以当歌词显示
                         var lt = doc.TryGetProperty("text", out var ltv) ? ltv.GetString() ?? "" : "";
                         AppServices.NowPlaying?.SetLyric(lt);
+                        try { AppServices.Player.SetSmtcLyric(lt); } catch { }
                         break;
                     }
                 case "open_url":

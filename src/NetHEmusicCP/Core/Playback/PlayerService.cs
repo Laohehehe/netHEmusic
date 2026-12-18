@@ -56,6 +56,8 @@ public sealed class PlayerService
     private volatile bool _frontendPlaying;
     private volatile int _frontPosMs;           // 网页上报的播放进度（6K Labs / SMTC 等外部消费者要用）
     private volatile int _frontDurMs;           // 网页上报的当前曲目总时长
+    /// <summary>前端上报的当前歌词行（设置「歌词投送至 SMTC（替代歌手）」开时写进 SMTC 的歌手位置）</summary>
+    private volatile string _smtcLyric = "";
     private int _frontendLoadedIndex = -1;      // 已经下发给网页播放器的曲目下标（-1 = 网页还没有音频）
 
     /// <summary>网页重载后调用：网页里的播放器已经清空。</summary>
@@ -64,6 +66,32 @@ public sealed class PlayerService
         _frontendLoadedIndex = -1;
         _frontendPlaying = false;
         try { _smtc.PlaybackStatus = MediaPlaybackStatus.Paused; } catch { }   // 页面重载后别继续谎报"正在播放"
+    }
+
+    /// <summary>设置「歌词投送至 SMTC（替代歌手）」时前端上报的当前歌词行。</summary>
+    public void SetSmtcLyric(string text)
+    {
+        var t = (text ?? "").Trim();
+        if (t == _smtcLyric) return;
+        _smtcLyric = t;
+        RefreshSmtcMeta();
+    }
+
+    /// <summary>按当前配置/歌词重算 SMTC 的歌手位置（开关开 + 有歌词 → 歌词行，否则歌手名）。</summary>
+    public void RefreshSmtcMeta()
+    {
+        var s = Current;
+        if (s == null) return;
+        UpdateSmtc(s);
+    }
+
+    private string SmtcArtist(Song s)
+    {
+        bool on;
+        try { on = _config.Get("App", "ui_smtc_lyric", "false").Equals("true", StringComparison.OrdinalIgnoreCase); }
+        catch { return s.ArtistsName; }
+        if (!on || string.IsNullOrWhiteSpace(_smtcLyric)) return s.ArtistsName;
+        return _smtcLyric;
     }
 
     /// <summary>退出前调用：把会话从系统媒体控件里撤掉。</summary>
@@ -498,8 +526,9 @@ public sealed class PlayerService
             _smtc.DisplayUpdater.Type = MediaPlaybackType.Music;
             try { _smtc.DisplayUpdater.AppMediaId = "netHEmusic"; } catch { }
             _smtc.DisplayUpdater.MusicProperties.Title = s.Title;
-            _smtc.DisplayUpdater.MusicProperties.Artist = s.ArtistsName;
+            _smtc.DisplayUpdater.MusicProperties.Artist = SmtcArtist(s);
             _smtc.DisplayUpdater.MusicProperties.AlbumTitle = s.AlbumName;
+            LogManager.Debug("SMTC 更新: title=" + s.Title + " artist=" + SmtcArtist(s));
             if (!string.IsNullOrEmpty(s.PicUrl)) { try { _smtc.DisplayUpdater.Thumbnail = RandomAccessStreamReference.CreateFromUri(new Uri(s.PicUrl)); } catch { } }
             else { try { _smtc.DisplayUpdater.Thumbnail = null; } catch { } }   // 没封面要清空，否则系统浮出控件串上一首的图
             _smtc.DisplayUpdater.Update();

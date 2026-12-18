@@ -3670,7 +3670,8 @@ function applyPerfAnim(s) {
       sel('播放模式','playMode', s.playMode, zhOpts('playMode', ['order','list','single','random'])),
       sw('启停淡化（播放淡入 / 暂停淡出 0.5 秒）','ui_fade_on', cfgBool(s,'ui_fade_on',true)),
       rngXfade(),
-      sw('听歌打卡（切歌时上报一次）','ui_scrobble', cfgBool(s,'ui_scrobble',false))
+      sw('听歌打卡（切歌时上报一次）','ui_scrobble', cfgBool(s,'ui_scrobble',false)),
+      sw('歌词投送至 SMTC（替代歌手）','ui_smtc_lyric', cfgBool(s,'ui_smtc_lyric',false))
     ]));
     var dlStrokeW = Number(cfgGet(s, 'dl_stroke_width', 1));
     if (!(dlStrokeW >= 0)) dlStrokeW = 1;            // 0 是合法值（= 不描边），不能被 || 吃掉
