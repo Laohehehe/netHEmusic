@@ -24,7 +24,7 @@ using netHEmusic.Windows;
 namespace netHEmusic;
 
 /// <summary>
-/// 主窗口：无边框 Chrome（logo/主题/窗口控制）+ WebView2 完整 YesPlayMusic 风格播放器。
+/// 主窗口：无边框 Chrome（logo/主题/窗口控制）+ WebView2 
 /// WebView2 前端与 C# 壳通过 WebMessage 通信；播放/进度由 C# 推送前端；通用网易云 API 透传。
 /// </summary>
 public sealed partial class MainWindow : Window
