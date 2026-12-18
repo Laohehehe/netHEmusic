@@ -14,15 +14,19 @@ namespace netHEmusic.Core.Api;
 /// 默认地址在编译期注入（netHEmusic.Core.ApiSecrets），源码与仓库里不含任何地址。</summary>
 public sealed class NetEaseClient
 {
-    public const string DefaultBase = ApiSecrets.Base;
+    public static string DefaultBase => ApiSecrets.Base;
     private readonly HttpClient _http;
     private string _base;
 
-    public NetEaseClient(string baseUrl = DefaultBase, string cookie = "", int timeout = 20)
+    public NetEaseClient(string? baseUrl = null, string cookie = "", int timeout = 20)
     {
-        _base = baseUrl.TrimEnd('/');
+        _base = (baseUrl ?? DefaultBase).TrimEnd('/');
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(timeout) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+        // 防盗用：所有 API 请求统一带 Authorization: Bearer <token>（token 是编译期 AES 密文，运行时解密）
+        var token = ApiSecrets.Token;
+        if (!string.IsNullOrEmpty(token))
+            _http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         Cookie = cookie;
     }
 

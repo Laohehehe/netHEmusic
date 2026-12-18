@@ -4,6 +4,7 @@
   <Import Project="$(MSBuildThisFileDirectory)..\..\build.local.props" Condition="Exists('$(MSBuildThisFileDirectory)..\..\build.local.props')" />
   <PropertyGroup>
     <NetHEApiBase Condition="'$(NetHEApiBase)' == ''">$(NETHE_API_BASE)</NetHEApiBase>
+    <NetHEApiToken Condition="'$(NetHEApiToken)' == ''">$(NETHE_API_TOKEN)</NetHEApiToken>
     <!-- 版本号唯一来源：仓库根的 config/version.txt。
          csproj 的 Version/AssemblyVersion/FileVersion、生成的 BuildInfo.Version（AppServices / DownloadManager /
          UpdateManager 都用它）都从这里取，避免"改了 5 处漏了 2 处"。发布脚本（installer/*.iss、src/Setup）
@@ -66,7 +67,9 @@
     <None Include="..\..\lang\**\*" Link="lang\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- 编译期生成 API 地址常量：仓库源码里不出现任何地址。
+  <!-- 编译期生成 API 地址 / token：仓库源码里不出现任何明文（本地 build.local.props 是不入库的明文来源）。
+       有本地 secrets 时由 tools/gen_apisecrets.ps1 做 AES-256-CBC 加密，只生成密文常量（运行时解密）；
+       没有 secrets（全新 clone）时生成空实现，保持能编译。
        用 InitialTargets 保证在任何编译步骤之前跑（挂在 BeforeCompile 上会被 WinUI 的 XAML 编译抢先）。
        同一个目标里顺带生成 BuildInfo.Version —— 应用侧唯一的版本号常量来源。 -->
   <Target Name="GenerateApiSecrets">
@@ -74,9 +77,18 @@
       <_ApiSecretsDir>$(IntermediateOutputPath)</_ApiSecretsDir>
       <_ApiSecretsFile>$(_ApiSecretsDir)ApiSecrets.g.cs</_ApiSecretsFile>
       <_BuildInfoFile>$(_ApiSecretsDir)BuildInfo.g.cs</_BuildInfoFile>
+      <_ApiSecretsTool>$(MSBuildThisFileDirectory)..\..\tools\gen_apisecrets.ps1</_ApiSecretsTool>
+      <_HasApiSecrets Condition="'$(NetHEApiBase)' != '' Or '$(NetHEApiToken)' != ''">true</_HasApiSecrets>
     </PropertyGroup>
     <MakeDir Directories="$(_ApiSecretsDir)" Condition="!Exists('$(_ApiSecretsDir)')" />
-    <WriteLinesToFile File="$(_ApiSecretsFile)" Overwrite="true" Lines="// &lt;auto-generated&gt; 由 csproj 的 GenerateApiSecrets 目标生成，不要手改%3B 真实值见本地 build.local.props&#xA;namespace netHEmusic.Core { internal static class ApiSecrets { public const string Base = &quot;$(NetHEApiBase)&quot;%3B } }" />
+    <!-- 明文走环境变量，命令行不出现 token；输出是 AES 密文常量 -->
+    <Exec Condition="'$(_HasApiSecrets)' == 'true' And Exists('$(_ApiSecretsTool)')"
+          Command="pwsh -NoProfile -ExecutionPolicy Bypass -File &quot;$(_ApiSecretsTool)&quot; -Out &quot;$(_ApiSecretsFile)&quot;"
+          EnvironmentVariables="NCM_API_BASE=$(NetHEApiBase);NCM_API_TOKEN=$(NetHEApiToken)" />
+    <!-- 全新 clone 没有本地 secrets / 脚本 → 空实现，保持能编译 -->
+    <WriteLinesToFile Condition="'$(_HasApiSecrets)' != 'true' Or !Exists('$(_ApiSecretsTool)')"
+                      File="$(_ApiSecretsFile)" Overwrite="true"
+                      Lines="// &lt;auto-generated&gt; 未注入本地 secrets（build.local.props 不存在）%3B 地址/token 为空&#xA;namespace netHEmusic.Core { internal static class ApiSecrets { public static string Base =&gt; &quot;&quot;%3B public static string Token =&gt; &quot;&quot;%3B } }" />
     <WriteLinesToFile File="$(_BuildInfoFile)" Overwrite="true" Lines="// &lt;auto-generated&gt; 由 csproj 的 GenerateApiSecrets 目标生成，不要手改%3B 版本号唯一来源是仓库根的 config/version.txt&#xA;namespace netHEmusic { internal static class BuildInfo { public const string Version = &quot;$(NetHEVersion)&quot;%3B } }" />
     <ItemGroup>
       <Compile Include="$(_ApiSecretsFile)" Condition="'$(NetHEApiSecretsAdded)' != 'true'" />

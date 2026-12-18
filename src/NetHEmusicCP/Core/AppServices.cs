@@ -68,19 +68,24 @@ public static class AppServices
     {
         try
         {
-            const string tag = "2";
+            const string tag = "3";
             if (Config.Get("Network", "api_migrated", "") == tag) return;
-            var real = ApiSecrets.Base;
-            if (!string.IsNullOrEmpty(real))
+            // API 地址 / token 现在只来自编译期 AES 密文（build.local.props → ApiSecrets），
+            // 不再把服务器地址明文写进 config.ini：清掉旧值，空值就回退到内置加密地址。
+            var old = Config.Get("Network", "api_base", "");
+            if (!string.IsNullOrEmpty(old))
             {
-                var old = Config.Get("Network", "api_base", "");
-                if (!string.Equals(old, real, StringComparison.OrdinalIgnoreCase))
-                {
-                    Config.Set("Network", "api_base", real);
-                    LogManager.Log("[API] 服务器地址已迁移到新供应商");
-                }
+                Config.Set("Network", "api_base", "");
+                LogManager.Log("[API] 已清除配置里的旧服务器地址（改用内置加密地址）");
             }
-            else LogManager.Warn("[API] 编译期未注入服务器地址（本地构建缺 build.local.props）");
+            // 旧版本可能还把旧 API 服务器设成了本地代理（proxy=http://<server>:3000/）：一并清掉
+            var px = Config.Get("Network", "proxy", "");
+            if (!string.IsNullOrEmpty(px) && px.IndexOf(":3000", StringComparison.Ordinal) >= 0)
+            {
+                Config.Set("Network", "proxy", "");
+                LogManager.Log("[API] 已清除指向旧服务器的代理设置");
+            }
+            if (string.IsNullOrEmpty(ApiSecrets.Base)) LogManager.Warn("[API] 编译期未注入服务器地址（本地构建缺 build.local.props）");
             Config.Set("Network", "api_migrated", tag);
         }
         catch (Exception e) { LogManager.Debug("API 迁移失败: " + e.Message); }
