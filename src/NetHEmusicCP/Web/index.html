@@ -86,7 +86,11 @@
         <input id="topbar-search" type="text" placeholder="搜索音乐、歌手、专辑" autocomplete="off">
       </div>
       <!-- 设置页专属 headtop：进设置页时整条顶栏换成这排分组按钮（由 app.js 填充），离开展示搜索框 -->
-      <div class="set-nav" id="set-nav" aria-hidden="true"></div>
+      <div class="set-nav-shell" id="set-nav-shell">
+        <button type="button" class="set-nav-arrow" id="set-nav-prev" aria-controls="set-nav" aria-label="向左滚动设置分类" title="向左滚动设置分类">‹</button>
+        <div class="set-nav" id="set-nav"><div class="set-nav-track" id="set-nav-track"></div></div>
+        <button type="button" class="set-nav-arrow" id="set-nav-next" aria-controls="set-nav" aria-label="向右滚动设置分类" title="向右滚动设置分类">›</button>
+      </div>
       <!-- dev 构建标记（仅 Debug 版显示，值来自宿主 settings 的 dev 字段） -->
       <div class="dev-badge" id="devBadge" data-titlebar-drag hidden><i class="dev-dot"></i>当前运行版本为Dev</div>
     </header>

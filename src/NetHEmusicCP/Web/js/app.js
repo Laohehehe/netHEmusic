@@ -4716,10 +4716,14 @@ function applyPerfAnim(s) {
   // 进设置页时整条顶栏换成设置分组导航（搜索框让位），离开设置页自动换回搜索框。
   // 内容仍是一整页：点按钮滚到对应分组 + 闪一下，滚动时导航联动高亮当前分组。
   var setNavState = null;   // { bar, btns, groups, lock, idx }
+  const setNavShell = document.getElementById('set-nav-shell');
+  const setNavBar = document.getElementById('set-nav');
+  const setNavTrack = document.getElementById('set-nav-track');
+  const setNavPrev = document.getElementById('set-nav-prev');
+  const setNavNext = document.getElementById('set-nav-next');
   function mountSetNavTopbar(navItems) {
-    var bar = document.getElementById('set-nav'), topbar = document.getElementById('topbar');
-    if (!bar || !topbar) return;
-    bar.textContent = '';
+    var topbar = document.getElementById('topbar');
+    setNavTrack.textContent = '';
     var btns = [], groups = [];
     navItems.forEach(function (it, i) {
       groups.push(document.getElementById(it.id));
@@ -4736,19 +4740,19 @@ function applyPerfAnim(s) {
         t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash');
         setTimeout(function () { t.classList.remove('flash'); }, 1100);
       };
-      bar.appendChild(b); btns.push(b);
+      setNavTrack.appendChild(b); btns.push(b);
     });
-    setNavState = { bar: bar, btns: btns, groups: groups, lock: false, idx: -1 };
+    setNavState = { bar: setNavBar, btns: btns, groups: groups, lock: false, idx: -1 };
     topbar.classList.add('set-mode');
-    bar.setAttribute('aria-hidden', 'false');
-    setNavActive(0);
     setNavFades();
+    setNavActive(0);
   }
   function clearSetNavTopbar() {
     setNavState = null;
-    var bar = document.getElementById('set-nav'), topbar = document.getElementById('topbar');
-    if (bar) { bar.textContent = ''; bar.setAttribute('aria-hidden', 'true'); bar.classList.remove('fade-l','fade-r'); }
-    if (topbar) topbar.classList.remove('set-mode');
+    setNavTrack.textContent = '';
+    setNavBar.classList.remove('fade-l', 'fade-r');
+    setNavShell.classList.remove('has-overflow');
+    document.getElementById('topbar').classList.remove('set-mode');
   }
   function setNavActive(i) {
     if (!setNavState || i < 0 || i >= setNavState.btns.length) return;
@@ -4762,10 +4766,31 @@ function applyPerfAnim(s) {
   }
   function setNavFades() {
     if (!setNavState) return;
-    var sc = setNavState.bar, max = sc.scrollWidth - sc.clientWidth;
-    sc.classList.toggle('fade-l', max > 1 && sc.scrollLeft > 1);
-    sc.classList.toggle('fade-r', max > 1 && sc.scrollLeft < max - 1);
+    setNavShell.classList.toggle('has-overflow', setNavTrack.offsetWidth > setNavShell.clientWidth);
+    const max = setNavBar.scrollWidth - setNavBar.clientWidth;
+    const canGoLeft = setNavBar.scrollLeft > 1;
+    const canGoRight = setNavBar.scrollLeft < max - 1;
+    setNavBar.classList.toggle('fade-l', canGoLeft);
+    setNavBar.classList.toggle('fade-r', canGoRight);
+    setNavPrev.disabled = !canGoLeft;
+    setNavNext.disabled = !canGoRight;
   }
+  function scrollSetNav(direction) {
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setNavBar.scrollBy({ left: direction * Math.max(48, setNavBar.clientWidth * .8), behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+  setNavPrev.addEventListener('click', () => scrollSetNav(-1));
+  setNavNext.addEventListener('click', () => scrollSetNav(1));
+  setNavBar.addEventListener('scroll', setNavFades);
+  setNavBar.addEventListener('wheel', e => {
+    if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || setNavBar.scrollWidth <= setNavBar.clientWidth) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? setNavBar.clientWidth : 1;
+    e.preventDefault();
+    setNavBar.scrollLeft += e.deltaY * unit;
+  }, { passive: false });
+  const setNavObserver = new ResizeObserver(setNavFades);
+  setNavObserver.observe(setNavShell);
+  setNavObserver.observe(setNavTrack);
   function updateSetNavActive() {
     if (!setNavState || !setNavState.groups.length) return;
     var gs = setNavState.groups, vr = view.getBoundingClientRect(), best = 0;
@@ -4788,7 +4813,6 @@ function applyPerfAnim(s) {
     if (!setNavState) return;
     if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(e.key)) setNavState.lock = false;
   });
-  window.addEventListener('resize', setNavFades);
 
   // ---------- 下载管理：正在下载 / 已下载音乐 ----------
   var dlTab = 'active';      // active | done
