@@ -9,6 +9,8 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.UI.Input;
+using Windows.Graphics;
 using netHEmusic.Core;
 using netHEmusic.Shell;
 using netHEmusic.Core.Api;
@@ -29,6 +31,46 @@ namespace netHEmusic;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
+    private InputNonClientPointerSource? _titleBarInput;
+
+    private void SetTitleBarRegions(JsonElement areas = default)
+    {
+        if (_titleBarInput is null) return;
+
+        // AppWindow 的标题栏坐标使用客户区物理像素。
+        var size = AppWindow.ClientSize;
+        var leftInset = Math.Clamp(AppWindow.TitleBar.LeftInset, 0, size.Width);
+        var rightEdge = Math.Clamp(size.Width - AppWindow.TitleBar.RightInset, leftInset, size.Width);
+        var buttonBottom = Math.Clamp(AppWindow.TitleBar.Height, 0, size.Height);
+        var regions = new List<RectInt32>();
+        void AddRegion(int left, int top, int right, int bottom)
+        {
+            if (right > left && bottom > top)
+                regions.Add(new RectInt32(left, top, right - left, bottom - top));
+        }
+        if (areas.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var area in areas.EnumerateArray())
+            {
+                if (area.ValueKind != JsonValueKind.Array || area.GetArrayLength() != 4) continue;
+                var left = Math.Clamp(area[0].GetInt32(), 0, size.Width);
+                var top = Math.Clamp(area[1].GetInt32(), 0, size.Height);
+                var right = Math.Clamp(area[2].GetInt32(), left, size.Width);
+                var bottom = Math.Clamp(area[3].GetInt32(), top, size.Height);
+                // 只在系统按钮的高度内避开左右保留区，按钮下方仍可拖动。
+                AddRegion(Math.Max(left, leftInset), top, Math.Min(right, rightEdge), Math.Min(bottom, buttonBottom));
+                AddRegion(left, Math.Max(top, buttonBottom), right, bottom);
+            }
+        }
+
+        // 加载期间和全屏弹层开启时，只有窗口顶边留白可拖动。
+        if (regions.Count == 0 && rightEdge > leftInset && size.Height > 0)
+        {
+            var height = Math.Min(size.Height, (int)Math.Ceiling(8 * (Root.XamlRoot?.RasterizationScale ?? 1)));
+            regions.Add(new RectInt32(leftInset, 0, rightEdge - leftInset, height));
+        }
+        _titleBarInput.SetRegionRects(NonClientRegionKind.Caption, regions.ToArray());
+    }
 
     /// <summary>应用原生配色（根背景 + 无边框标题栏），保证标题栏与 #main/#sidebar 同色。</summary>
     private void ApplyNativeTheme()
@@ -38,7 +80,7 @@ public sealed partial class MainWindow : Window
         {
             bool dark = AppServices.Theme.IsDark;
             bool mica = AppServices.Config.Mica;
-            // 标题栏高度为 0（用户要求），配色渐变/液态玻璃都在网页里画，这里只留窗口底色与系统按钮字色
+            // 配色渐变和液态玻璃由网页绘制，窗口提供底色和系统按钮字色。
             Root.Background = mica ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(AppServices.Theme.SurfaceColor(dark));
             // 最小化/最大化/关闭三个字的颜色跟着配色，否则浅色方案下是白字看不见
             try
@@ -66,7 +108,9 @@ public sealed partial class MainWindow : Window
         WindowHelper.Center(this, 1280, 720);
         try
         {
-            ExtendsContentIntoTitleBar = true;      // 系统按钮浮在网页上；不再 SetTitleBar（标题栏行高为 0，网页那边也不再自绘拖拽带）
+            ExtendsContentIntoTitleBar = true;
+            _titleBarInput = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            SetTitleBarRegions();
             AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
             AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
         }

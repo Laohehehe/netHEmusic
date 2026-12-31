@@ -795,10 +795,6 @@ function applyLiveSetting(key, val) {
   window.neApplyFps = applyFps;
   window.neFpsDebug = function () { var b = document.getElementById('fps-box'); return { on: !!fpsRaf, text: b ? b.textContent : null }; };
 
-  // 窗口拖动交给 WinUI 自己的拖拽区（ExtendsContentIntoTitleBar 后顶部那片原生区域），
-  // 网页不再自己发 win_drag / win_drag_move —— 那套会每移动一次就写一条日志（web msg: win_drag_move），
-  // 而且和原生拖拽区功能重复。双击最大化同理由系统处理。
-
 // ---- 性能：动画总开关 / 分组开关 / 预设与自定义速率 ----
 var ANIM_PRESETS = {
   smooth:  { ease: "cubic-bezier(.18,.77,.58,.99)", k: 1.00, name: "平滑" },
@@ -4639,6 +4635,73 @@ function applyPerfAnim(s) {
     if (a.dataset.nav === 'settings') { navLinks.forEach(x => x.classList.remove('on')); a.classList.add('on'); go('settings'); return; }
     navLinks.forEach(x => x.classList.remove('on')); a.classList.add('on'); go(a.dataset.nav);
   });
+
+  // 把控件上方和横向间隙的边界交给 WinUI 注册为系统标题栏。
+  (function () {
+    const bar = document.getElementById('topbar');
+    const overlays = '#np, .modal-mask, .ctx-menu';
+    let frame = 0;
+    let previous = '';
+
+    function updateTitleBar() {
+      frame = 0;
+      const areas = [];
+      const menuOpen = Array.from(document.querySelectorAll('.ctx-menu')).some(menu => menu.getClientRects().length > 0);
+      if (!menuOpen && !document.querySelector('#np.show, .modal-mask.show')) {
+        const bounds = bar.getBoundingClientRect();
+        const controls = Array.from(bar.children)
+          .filter(control => !control.hasAttribute('data-titlebar-drag'))
+          .map(control => control.getBoundingClientRect())
+          .filter(rect => rect.width > 0 && rect.height > 0)
+          .sort((a, b) => a.left - b.left);
+        const rowTop = Math.min(bounds.bottom, ...controls.map(rect => rect.top));
+        const scale = window.devicePixelRatio;
+        function addArea(left, top, right, bottom) {
+          const area = [Math.ceil(left * scale), Math.ceil(top * scale), Math.floor(right * scale), Math.floor(bottom * scale)];
+          if (area[2] > area[0] && area[3] > area[1]) areas.push(area);
+        }
+        const rightEdge = window.innerWidth;
+        addArea(bounds.left, 0, rightEdge, rowTop);
+        let edge = bounds.left;
+        for (const rect of controls) {
+          addArea(edge, rowTop, Math.min(rect.left, bounds.right), bounds.bottom);
+          edge = Math.max(edge, rect.right);
+        }
+        addArea(edge, rowTop, rightEdge, bounds.bottom);
+      }
+
+      const signature = JSON.stringify(areas);
+      if (signature === previous) return;
+      previous = signature;
+      NE.post({ type: 'title_bar_regions', areas });
+    }
+
+    function scheduleUpdate() {
+      if (!frame) frame = requestAnimationFrame(updateTitleBar);
+    }
+
+    const resize = new ResizeObserver(scheduleUpdate);
+    resize.observe(bar);
+    for (const control of bar.children) resize.observe(control);
+    for (const menu of document.querySelectorAll('.ctx-menu')) resize.observe(menu);
+    window.addEventListener('resize', scheduleUpdate);
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target.matches(overlays)) scheduleUpdate();
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1 || !node.matches(overlays)) continue;
+          if (node.matches('.ctx-menu')) resize.observe(node);
+          scheduleUpdate();
+        }
+        for (const node of record.removedNodes) {
+          if (node.nodeType !== 1 || !node.matches(overlays)) continue;
+          resize.unobserve(node);
+          scheduleUpdate();
+        }
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    scheduleUpdate();
+  })();
 
   // 顶栏搜索框 → 触发后端搜索并在主内容区展示结果
   const topSearch = document.getElementById('topbar-search');

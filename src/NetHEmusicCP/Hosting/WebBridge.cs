@@ -72,6 +72,12 @@ public sealed partial class MainWindow
         {
             var doc = JsonDocument.Parse(e.WebMessageAsJson).RootElement;
             var type = doc.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+            if (type == "title_bar_regions")
+            {
+                if (e.Source == "https://appassets/index.html" && doc.TryGetProperty("areas", out var areas))
+                    SetTitleBarRegions(areas);
+                return;
+            }
             LogManager.Debug("web msg: " + type);
             switch (type)
             {

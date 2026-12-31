@@ -3,9 +3,6 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid x:Name="Root" Background="{ThemeResource AppBackgroundBrush}">
-        <!-- 无原生标题栏（标题栏高度按用户要求为 0）：窗口内容整块交给 WebView2，
-             系统的最小化/最大化/关闭由系统自己浮在网页右上角（ExtendsContentIntoTitleBar）。
-             注意：不要在这里加回任何标题栏行高；网页也不自绘拖拽带（顶部那片就是 WinUI 原生拖拽区）。 -->
         <WebView2 x:Name="WebView"/>
 
         <!-- 启动兜底面板：WebView2 初始化失败时显示。
