@@ -24,7 +24,7 @@ public partial class App : Application
     private static IntPtr _mainHwnd;
     private static TrayIconH? _tray;
     private static MainWindow? _main;
-    private static volatile bool _exiting;   // 真退出（更新 / 托盘退出）时为 true，关闭拦截要让路
+    private static int _exitStarted;
     private static string? _pendingLogWarning;   // 日志目录不可写的提示，等主窗口起来再弹
 
     [DllImport("user32.dll")]
@@ -50,21 +50,29 @@ public partial class App : Application
         _main = w as MainWindow;
         // 监听“新实例已启动”信号 → 把本实例调到前台
         _ = Task.Run(() => { try { while (_activateEvent != null) { _activateEvent.WaitOne(); TrayIconH.ShowMainWindow(_mainHwnd); } } catch { } });
-        // 关闭=最小化到托盘（可配置）
+        // 关闭按钮按设置隐藏到托盘，或进入统一的退出流程。
         try
         {
             w.AppWindow.Closing += (s, e) =>
             {
-                if (_exiting) { LogManager.Log("关闭请求: 正在退出，直接放行"); return; }
+                if (Volatile.Read(ref _exitStarted) != 0) return;
                 var toTray = AppServices.Config.Get("App", "close_to_tray", "false").Equals("true", StringComparison.OrdinalIgnoreCase);
                 LogManager.Log("关闭请求: close_to_tray=" + toTray);
                 if (toTray)
                 {
-                    e.Cancel = true;
                     try { EnsureTray(); } catch (Exception te) { LogManager.Error("创建托盘图标失败: " + te.Message); }
-                    try { ShowWindow(_mainHwnd, 0); } catch { }
-                    LogManager.Log("已最小化到托盘（窗口句柄 " + _mainHwnd + "）");
+                    if (_tray is not null)
+                    {
+                        e.Cancel = true;
+                        try { ShowWindow(_mainHwnd, 0); } catch { }
+                        LogManager.Log("已最小化到托盘（窗口句柄 " + _mainHwnd + "）");
+                        return;
+                    }
                 }
+
+                // 退出会再次关闭窗口，等本次 Closing 返回后再执行。
+                e.Cancel = w.DispatcherQueue.TryEnqueue(ExitApp);
+                if (!e.Cancel) DisposeTray();
             };
         }
         catch (Exception ex) { LogManager.Debug("关闭到托盘: " + ex.Message); }
@@ -233,35 +241,37 @@ public partial class App : Application
         LogManager.Log("未处理异常(域): " + (e.ExceptionObject as Exception)?.ToString());
     }
 
-    /// <summary>退出（供其它窗口/更新应用后调用）。</summary>
+    private static void DisposeTray()
+    {
+        var tray = _tray;
+        _tray = null;
+        try { tray?.Dispose(); } catch (Exception ex) { LogManager.Debug("退出时清理托盘异常: " + ex.Message); }
+    }
+
+    /// <summary>退出应用并清理托盘和播放状态。</summary>
     public static void ExitApp()
     {
-        // 先置标志：否则 _window.Close() 会触发「关闭到托盘」拦截，窗口被隐藏、还去建托盘图标，
-        // 紧接着 Environment.Exit 又把进程干掉（更新时就是这个流程，日志里能看到"已最小化到托盘"后立刻退出）
-        _exiting = true;
+        // 允许 ExitApp 发起的窗口关闭通过，也避免重复进入清理流程。
+        if (Interlocked.Exchange(ref _exitStarted, 1) != 0) return;
         LogManager.Log("应用退出");
         // 逐步记日志：托盘退出时出现过「基于堆栈的缓冲区溢出」系统错误弹窗（/GS 校验失败），
         // 崩在哪一步靠日志定位（谁最后一条没打出来，就是它）。每一步也单独兜异常，避免直接带走进程。
-        try { _tray?.Dispose(); } catch (Exception ex) { LogManager.Debug("退出步骤1(托盘)异常: " + ex.Message); }
+        DisposeTray();
         LogManager.Log("退出步骤1/4 托盘已清理");
         // 退出前把系统媒体控件里的会话标记为 Closed，避免浮出控件里留一条"正在播放"的僵尸条目
         try { AppServices.Player.CloseSmtc(); } catch (Exception ex) { LogManager.Debug("退出时关闭 SMTC 会话异常: " + ex.Message); }
         try { AppServices.Updater.CloseInstallIfRunning(); } catch (Exception ex) { LogManager.Debug("退出步骤2(安装器)异常: " + ex.Message); }
-        LogManager.Log("退出步骤2/4 安装器检查完成");
-        try { (Application.Current as App)?._window?.Close(); } catch (Exception ex) { LogManager.Debug("退出步骤3(主窗口)异常: " + ex.Message); }
-        LogManager.Log("退出步骤3/4 主窗口已关闭");
-        LogManager.Log("退出步骤4/4 直接结束进程");
-        // 为什么不走正常退出：实测 taskkill /F（不做拆除）不会出现那个「基于堆栈的缓冲区溢出」系统错误，
-        // 而走 Application.Exit()/Environment.Exit() 一定出现 —— 崩溃发生在托管/原生拆除阶段
-        // （弹窗挂在 MediaPlayer SMTC window 上，怀疑是 MediaPlayer/SMTC 那条链的拆除）。
-        // 该存的状态在改动时就已落盘（player.json/config.ini），这里再补一次，然后直接结束进程，
-        // 把有问题的拆除阶段整个跳过：用户看到的就是"点退出就干净退出"。
+        LogManager.Log("退出步骤2/4 媒体会话与安装器处理完成");
         try
         {
             AppServices.Config.SaveQueue(AppServices.Player.Queue);
             AppServices.Config.PlaylistIndex = Math.Max(0, AppServices.Player.Index);
         }
         catch (Exception ex) { LogManager.Debug("退出前保存状态失败: " + ex.Message); }
+        try { (Application.Current as App)?._window?.Close(); } catch (Exception ex) { LogManager.Debug("退出步骤3(主窗口)异常: " + ex.Message); }
+        LogManager.Log("退出步骤3/4 播放状态与窗口处理完成");
+        LogManager.Log("退出步骤4/4 直接结束进程");
+        // 继续使用原有退出方式，规避 MediaPlayer/SMTC 在进程拆除阶段出现过的原生崩溃。
         try { System.Diagnostics.Process.GetCurrentProcess().Kill(); } catch { }
     }
 }
