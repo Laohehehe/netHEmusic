@@ -82,6 +82,13 @@ public sealed partial class MainWindow : Window
             bool mica = AppServices.Config.Mica;
             // 配色渐变和液态玻璃由网页绘制，窗口提供底色和系统按钮字色。
             Root.Background = mica ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(AppServices.Theme.SurfaceColor(dark));
+            // 原生开屏（WebView2 还没加载完时的过渡画面）：底色 / 字色跟当前主题
+            try
+            {
+                NativeSplash.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(AppServices.Theme.SurfaceColor(dark));
+                NativeSplashText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(AppServices.Theme.AccentColor(dark));
+            }
+            catch { }
             // 最小化/最大化/关闭三个字的颜色跟着配色，否则浅色方案下是白字看不见
             try
             {

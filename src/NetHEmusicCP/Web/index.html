@@ -99,6 +99,12 @@
   window.neSplashReveal = play;
   /* 兜底：首页数据万一卡住/出错，也把遮罩撤掉，不能永远盖住界面 */
   setTimeout(function () { if (!playing && !done) play(); }, 12000);
+  /* 自己的开屏已经画好 → 通知 C# 撤掉原生开屏（无缝交接，避免窗口刚出现时的黑屏/模糊/空白） */
+  try {
+    requestAnimationFrame(function () { requestAnimationFrame(function () {
+      try { if (window.chrome && chrome.webview) chrome.webview.postMessage({ type: 'splash_ready' }); } catch (e) { }
+    }); });
+  } catch (e) { }
 })();
 </script>
 <script>

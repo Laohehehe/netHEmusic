@@ -5,6 +5,14 @@
     <Grid x:Name="Root" Background="{ThemeResource AppBackgroundBrush}">
         <WebView2 x:Name="WebView"/>
 
+        <!-- 原生开屏：窗口一出现就显示（此时 WebView2 还没加载完），等页面自己的 slash splash 画好（splash_ready）后撤掉。
+             避免窗口显示的这几秒里先黑屏 / 亚克力模糊 / 空白。颜色在 ApplyNativeTheme 里按当前主题设置。 -->
+        <Grid x:Name="NativeSplash" Background="#FF232136">
+            <TextBlock x:Name="NativeSplashText" Text="NetHemusic"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       FontSize="72" FontWeight="ExtraBold" Foreground="#FFEBBCBA"/>
+        </Grid>
+
         <!-- 启动兜底面板：WebView2 初始化失败时显示。
              页面是唯一的绘制者，WebView2 起不来时窗口就是一片透明 —— 以前用户只能看到"半透明/什么都没有"，
              现在至少给出错误原因、重试、装运行时、打开日志四个出口。 -->

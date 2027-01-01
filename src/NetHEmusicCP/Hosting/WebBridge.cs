@@ -86,6 +86,9 @@ public sealed partial class MainWindow
                 // lyric/new），登录 cookie 由 /api 自己拿；下载页只有「清除下载历史」(dl_history_clear) 和单条 dl_delete。
                 case "discover": _ = HandleWebDiscover(); break;
                 case "page_leave": TrimRendererMemory(); break;   // 网页切页后“即用即丢”：让渲染进程收缩缓存
+                case "splash_ready":   // 网页自己的开屏已画好 → 撤掉原生开屏（无缝交接）
+                    try { NativeSplash.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; } catch { }
+                    break;
                 case "play": HandleWebPlay(doc); break;
                 case "play_list": HandleWebPlayList(doc); break;
                 case "download": HandleWebDownload(doc); break;
