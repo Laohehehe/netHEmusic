@@ -114,6 +114,7 @@ public sealed partial class MainWindow
             ApplyDevTools(core);                       // 按设置给 WebView2 打底（真正的开关在下面 F12 拦截里）
             HookWebViewKeys();                        // F12 自己拦（见下）
             core.WebMessageReceived += OnWebMessage;
+            core.NavigationStarting += (_, _) => SetTitleBarRegions();
             core.NavigationCompleted += (s, e) =>
             {
                 AppServices.Player.ResetFrontendAudio();   // 网页重载后 <audio> 是空的

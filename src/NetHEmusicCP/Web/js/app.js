@@ -795,10 +795,6 @@ function applyLiveSetting(key, val) {
   window.neApplyFps = applyFps;
   window.neFpsDebug = function () { var b = document.getElementById('fps-box'); return { on: !!fpsRaf, text: b ? b.textContent : null }; };
 
-  // 窗口拖动交给 WinUI 自己的拖拽区（ExtendsContentIntoTitleBar 后顶部那片原生区域），
-  // 网页不再自己发 win_drag / win_drag_move —— 那套会每移动一次就写一条日志（web msg: win_drag_move），
-  // 而且和原生拖拽区功能重复。双击最大化同理由系统处理。
-
 // ---- 性能：动画总开关 / 分组开关 / 预设与自定义速率 ----
 var ANIM_PRESETS = {
   smooth:  { ease: "cubic-bezier(.18,.77,.58,.99)", k: 1.00, name: "平滑" },
@@ -4640,6 +4636,73 @@ function applyPerfAnim(s) {
     navLinks.forEach(x => x.classList.remove('on')); a.classList.add('on'); go(a.dataset.nav);
   });
 
+  // 把控件上方和横向间隙的边界交给 WinUI 注册为系统标题栏。
+  (function () {
+    const bar = document.getElementById('topbar');
+    const overlays = '#np, .modal-mask, .ctx-menu';
+    let frame = 0;
+    let previous = '';
+
+    function updateTitleBar() {
+      frame = 0;
+      const areas = [];
+      const menuOpen = Array.from(document.querySelectorAll('.ctx-menu')).some(menu => menu.getClientRects().length > 0);
+      if (!menuOpen && !document.querySelector('#np.show, .modal-mask.show')) {
+        const bounds = bar.getBoundingClientRect();
+        const controls = Array.from(bar.children)
+          .filter(control => !control.hasAttribute('data-titlebar-drag'))
+          .map(control => control.getBoundingClientRect())
+          .filter(rect => rect.width > 0 && rect.height > 0)
+          .sort((a, b) => a.left - b.left);
+        const rowTop = Math.min(bounds.bottom, ...controls.map(rect => rect.top));
+        const scale = window.devicePixelRatio;
+        function addArea(left, top, right, bottom) {
+          const area = [Math.ceil(left * scale), Math.ceil(top * scale), Math.floor(right * scale), Math.floor(bottom * scale)];
+          if (area[2] > area[0] && area[3] > area[1]) areas.push(area);
+        }
+        const rightEdge = window.innerWidth;
+        addArea(bounds.left, 0, rightEdge, rowTop);
+        let edge = bounds.left;
+        for (const rect of controls) {
+          addArea(edge, rowTop, Math.min(rect.left, bounds.right), bounds.bottom);
+          edge = Math.max(edge, rect.right);
+        }
+        addArea(edge, rowTop, rightEdge, bounds.bottom);
+      }
+
+      const signature = JSON.stringify(areas);
+      if (signature === previous) return;
+      previous = signature;
+      NE.post({ type: 'title_bar_regions', areas });
+    }
+
+    function scheduleUpdate() {
+      if (!frame) frame = requestAnimationFrame(updateTitleBar);
+    }
+
+    const resize = new ResizeObserver(scheduleUpdate);
+    resize.observe(bar);
+    for (const control of bar.children) resize.observe(control);
+    for (const menu of document.querySelectorAll('.ctx-menu')) resize.observe(menu);
+    window.addEventListener('resize', scheduleUpdate);
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target.matches(overlays)) scheduleUpdate();
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1 || !node.matches(overlays)) continue;
+          if (node.matches('.ctx-menu')) resize.observe(node);
+          scheduleUpdate();
+        }
+        for (const node of record.removedNodes) {
+          if (node.nodeType !== 1 || !node.matches(overlays)) continue;
+          resize.unobserve(node);
+          scheduleUpdate();
+        }
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    scheduleUpdate();
+  })();
+
   // 顶栏搜索框 → 触发后端搜索并在主内容区展示结果
   const topSearch = document.getElementById('topbar-search');
   if (topSearch) {
@@ -4653,10 +4716,14 @@ function applyPerfAnim(s) {
   // 进设置页时整条顶栏换成设置分组导航（搜索框让位），离开设置页自动换回搜索框。
   // 内容仍是一整页：点按钮滚到对应分组 + 闪一下，滚动时导航联动高亮当前分组。
   var setNavState = null;   // { bar, btns, groups, lock, idx }
+  const setNavShell = document.getElementById('set-nav-shell');
+  const setNavBar = document.getElementById('set-nav');
+  const setNavTrack = document.getElementById('set-nav-track');
+  const setNavPrev = document.getElementById('set-nav-prev');
+  const setNavNext = document.getElementById('set-nav-next');
   function mountSetNavTopbar(navItems) {
-    var bar = document.getElementById('set-nav'), topbar = document.getElementById('topbar');
-    if (!bar || !topbar) return;
-    bar.textContent = '';
+    var topbar = document.getElementById('topbar');
+    setNavTrack.textContent = '';
     var btns = [], groups = [];
     navItems.forEach(function (it, i) {
       groups.push(document.getElementById(it.id));
@@ -4673,19 +4740,19 @@ function applyPerfAnim(s) {
         t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash');
         setTimeout(function () { t.classList.remove('flash'); }, 1100);
       };
-      bar.appendChild(b); btns.push(b);
+      setNavTrack.appendChild(b); btns.push(b);
     });
-    setNavState = { bar: bar, btns: btns, groups: groups, lock: false, idx: -1 };
+    setNavState = { bar: setNavBar, btns: btns, groups: groups, lock: false, idx: -1 };
     topbar.classList.add('set-mode');
-    bar.setAttribute('aria-hidden', 'false');
-    setNavActive(0);
     setNavFades();
+    setNavActive(0);
   }
   function clearSetNavTopbar() {
     setNavState = null;
-    var bar = document.getElementById('set-nav'), topbar = document.getElementById('topbar');
-    if (bar) { bar.textContent = ''; bar.setAttribute('aria-hidden', 'true'); bar.classList.remove('fade-l','fade-r'); }
-    if (topbar) topbar.classList.remove('set-mode');
+    setNavTrack.textContent = '';
+    setNavBar.classList.remove('fade-l', 'fade-r');
+    setNavShell.classList.remove('has-overflow');
+    document.getElementById('topbar').classList.remove('set-mode');
   }
   function setNavActive(i) {
     if (!setNavState || i < 0 || i >= setNavState.btns.length) return;
@@ -4699,10 +4766,31 @@ function applyPerfAnim(s) {
   }
   function setNavFades() {
     if (!setNavState) return;
-    var sc = setNavState.bar, max = sc.scrollWidth - sc.clientWidth;
-    sc.classList.toggle('fade-l', max > 1 && sc.scrollLeft > 1);
-    sc.classList.toggle('fade-r', max > 1 && sc.scrollLeft < max - 1);
+    setNavShell.classList.toggle('has-overflow', setNavTrack.offsetWidth > setNavShell.clientWidth);
+    const max = setNavBar.scrollWidth - setNavBar.clientWidth;
+    const canGoLeft = setNavBar.scrollLeft > 1;
+    const canGoRight = setNavBar.scrollLeft < max - 1;
+    setNavBar.classList.toggle('fade-l', canGoLeft);
+    setNavBar.classList.toggle('fade-r', canGoRight);
+    setNavPrev.disabled = !canGoLeft;
+    setNavNext.disabled = !canGoRight;
   }
+  function scrollSetNav(direction) {
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setNavBar.scrollBy({ left: direction * Math.max(48, setNavBar.clientWidth * .8), behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+  setNavPrev.addEventListener('click', () => scrollSetNav(-1));
+  setNavNext.addEventListener('click', () => scrollSetNav(1));
+  setNavBar.addEventListener('scroll', setNavFades);
+  setNavBar.addEventListener('wheel', e => {
+    if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || setNavBar.scrollWidth <= setNavBar.clientWidth) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? setNavBar.clientWidth : 1;
+    e.preventDefault();
+    setNavBar.scrollLeft += e.deltaY * unit;
+  }, { passive: false });
+  const setNavObserver = new ResizeObserver(setNavFades);
+  setNavObserver.observe(setNavShell);
+  setNavObserver.observe(setNavTrack);
   function updateSetNavActive() {
     if (!setNavState || !setNavState.groups.length) return;
     var gs = setNavState.groups, vr = view.getBoundingClientRect(), best = 0;
@@ -4725,7 +4813,6 @@ function applyPerfAnim(s) {
     if (!setNavState) return;
     if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(e.key)) setNavState.lock = false;
   });
-  window.addEventListener('resize', setNavFades);
 
   // ---------- 下载管理：正在下载 / 已下载音乐 ----------
   var dlTab = 'active';      // active | done
