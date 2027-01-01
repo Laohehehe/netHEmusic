@@ -68,6 +68,22 @@ public sealed partial class MainWindow
             // 页面自己绘制所有面板；WebView 背景透明，窗口材质（Mica Alt）才能从面板后面透出来
             try { WebView.DefaultBackgroundColor = global::Windows.UI.Color.FromArgb(0, 0, 0, 0); } catch (Exception wb) { LogManager.Debug("WebView 透明背景失败: " + wb.Message); }
             var core = WebView.CoreWebView2;
+            // 开屏首帧就要用主题色：在文档创建时（早于页面任何脚本）把当前主题变量注入 window.__NE_BOOT_THEME。
+            // 否则页面会先用 main.css 的默认蓝主题显示一瞬，等 NavigationCompleted 的 PushTheme 才变成本机配色。
+            try
+            {
+                var (tmode, tpr, tse, tbg, tdk) = AppServices.Theme.GetScheme();
+                double talpha = 1.0;
+                if (AppServices.Config.Mica)
+                {
+                    double.TryParse(AppServices.Config.Get("App", "ui_mica_alpha", "78"), out var ta);
+                    talpha = Math.Max(0.55, Math.Min(1.0, (ta > 0 ? ta : 78) / 100.0));
+                }
+                var bootTheme = JsonSerializer.Serialize(new { dark = tmode == "dark", vars = ThemeManager.ToCssVars(tmode, tpr, tse, tbg, tdk, talpha) });
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__NE_BOOT_THEME=" + bootTheme + ";");
+                LogManager.Debug("开屏主题预注入已挂载");
+            }
+            catch (Exception tb) { LogManager.Debug("开屏主题预注入失败: " + tb.Message); }
             var webFolder = FindWebFolder();
             core.SetVirtualHostNameToFolderMapping("appassets", webFolder, CoreWebView2HostResourceAccessKind.Allow);
             // 离线播放：本地音频不走「目录映射」（实测 SetVirtualHostNameToFolderMapping 那个 host 解析不了，
