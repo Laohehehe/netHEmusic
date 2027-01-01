@@ -6,8 +6,93 @@
 <title>netHEmusic</title>
 <link rel="stylesheet" href="css/main.css">
 <link rel="stylesheet" href="css/effects.css">
+
+<!-- ===== 开屏 slash splash（参考 参考文档/06-slash-splash，遮住启动时 view 里的「加载中…」占位） ===== -->
+<style id="slash-splash-style">
+.slash-splash{position:fixed;inset:0;z-index:9999;overflow:hidden;pointer-events:auto}
+.slash-mask{position:absolute;inset:0;background:linear-gradient(140deg,#08222a 0%,#0d4a58 46%,#061e27 100%);transform:scale(1.01);transform-origin:center;will-change:clip-path}
+.slash-mask-up{clip-path:polygon(0% 0%,100% 0%,0% 100%,0% 100%)}
+.slash-mask-down{clip-path:polygon(100% 100%,100% 0%,0% 100%,0% 100%)}
+.slash-brand{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;pointer-events:none}
+.slash-brand-main{display:block;font-size:clamp(34px,8vw,92px);font-weight:800;letter-spacing:-.03em;color:#eafcff;text-shadow:0 0 46px rgba(var(--md-accent-color-rgb),.5)}
+.slash-brand-sub{display:block;margin-top:12px;font-size:11px;letter-spacing:.42em;text-transform:uppercase;color:rgba(234,252,255,.62)}
+.slash-katana{position:absolute;left:0;top:100%;width:30vmin;height:auto;display:block;will-change:transform;filter:drop-shadow(0 0 24px rgba(210,255,248,.35))}
+.slash-splash.is-done{display:none}
+@media (prefers-reduced-motion:reduce){.slash-splash{display:none}}
+</style>
 </head>
 <body>
+
+<!-- ===== 开屏 slash splash 遮罩（等 app 首页 go('home') 渲染完，app.js 调 window.neSplashReveal() 斩开） ===== -->
+<div class="slash-splash" id="slash-splash" aria-hidden="true">
+  <div class="slash-mask slash-mask-up">
+    <div class="slash-brand">
+      <span class="slash-brand-main">netHEmusic</span>
+      <span class="slash-brand-sub">网易云音乐第三方客户端</span>
+    </div>
+  </div>
+  <svg class="slash-katana" viewBox="0 0 68.49 760">
+    <path d="M26.03,760H0C20.47,552.92,26.96,357.12,21.24,185.46h0C19.06,119.86,15.09,57.81,9.44,0c7.79,6.36,14.78,13.62,20.84,21.6,4.54,43.21,8.12,88.85,10.69,136.61h0c9.52,176.77,5.29,382.63-14.94,601.79Z" fill="#efefef" />
+    <path d="M68.49,384.66c0,117.73-5.36,244.02-16.6,375.34H26.03c20.23-219.16,24.46-425.02,14.94-601.78h0c-2.57-47.77-6.15-93.41-10.69-136.62,13.66,18.01,22.54,39.66,25.05,62.92,.08,.75,.16,1.5,.22,2.26,8.49,90.41,12.94,190.6,12.94,297.88Z" fill="#bfbfbf" />
+  </svg>
+  <div class="slash-mask slash-mask-down">
+    <div class="slash-brand">
+      <span class="slash-brand-main">netHEmusic</span>
+      <span class="slash-brand-sub">网易云音乐第三方客户端</span>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var splash = document.getElementById('slash-splash');
+  if (!splash) return;
+  var up = splash.querySelector('.slash-mask-up');
+  var down = splash.querySelector('.slash-mask-down');
+  var katana = splash.querySelector('.slash-katana');
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var DELAY = 200, RISE = 420, SWEEP = 420, OVERLAP = RISE * 0.3;
+  var raf = 0, startedAt = 0, playing = false, done = false;
+  function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
+  function easeInOutQuart(t) { return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2; }
+  function applyClip() {
+    var rect = katana.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var cutx = ((rect.left + rect.width) / vw) * 100;
+    var cuty = ((rect.top + rect.height / 2) / vh) * 100;
+    up.style.clipPath = 'polygon(0% 0%, 100% 0%, ' + cutx + '% ' + cuty + '%, 0% ' + (cuty * 1.2) + '%)';
+    down.style.clipPath = 'polygon(100% 100%, 100% 0%, ' + cutx + '% ' + cuty + '%, ' + ((rect.left / vw) * 100) + '% 100%)';
+  }
+  function finish() { done = true; splash.classList.add('is-done'); }
+  function frame(now) {
+    if (!startedAt) startedAt = now;
+    var t = now - startedAt;
+    if (t >= DELAY) {
+      var h = katana.getBoundingClientRect().height;   // SVG 没有 offsetHeight（undefined）→ 用 rect 才是真实高度
+      var vw = window.innerWidth, vh = window.innerHeight;
+      var pA = Math.min(1, (t - DELAY) / RISE);
+      var y = -(h / 2) * easeOutQuart(pA);
+      var x = 0;
+      var pB = Math.min(1, Math.max(0, (t - DELAY - OVERLAP) / SWEEP));
+      if (pB > 0) { var e = easeInOutQuart(pB); y = -h / 2 - vh * e; x = vw * e; }
+      katana.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+      applyClip();
+      if (t >= DELAY + OVERLAP + SWEEP) { finish(); return; }
+    }
+    raf = requestAnimationFrame(frame);
+  }
+  function play() {
+    if (playing || done) return;
+    if (reduce) { finish(); return; }
+    playing = true;
+    raf = requestAnimationFrame(frame);
+  }
+  /* app.js 在首页 go('home') 完成后调用 */
+  window.neSplashReveal = play;
+  /* 兜底：首页数据万一卡住/出错，也把遮罩撤掉，不能永远盖住界面 */
+  setTimeout(function () { if (!playing && !done) play(); }, 12000);
+})();
+</script>
 <script>
 /* 脚本错误可视化：任何未捕获的 JS 错误都会直接在界面上显示，避免只看到「加载中…」却不知原因。
    这里是纯内联实现（不依赖任何外部 CSS/JS），保证即使其它脚本挂了也能显示。 */

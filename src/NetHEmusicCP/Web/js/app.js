@@ -5111,7 +5111,13 @@ function applyPerfAnim(s) {
 
   // 启动：拉一次发现页并渲染首页
   window.addEventListener('load', function () {
-    try { NE.post({ type: 'discover' }); go('home'); } catch (e) { }
+    try { NE.post({ type: 'discover' }); } catch (e) { }
+    // 开屏 slash splash：等首页渲染完（go('home') 的 promise 完成）再斩开，期间盖住「加载中…」
+    try {
+      var hp = go('home');
+      var reveal = function () { try { if (window.neSplashReveal) window.neSplashReveal(); } catch (e) { } };
+      if (hp && hp.then) hp.then(reveal, reveal); else reveal();
+    } catch (e) { try { if (window.neSplashReveal) window.neSplashReveal(); } catch (e2) { } }
   });
 
 })();
