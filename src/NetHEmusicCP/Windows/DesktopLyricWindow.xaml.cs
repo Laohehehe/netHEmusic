@@ -53,6 +53,9 @@ public sealed partial class DesktopLyricWindow : Window
     private TranslateTransform? _mainShift;
     private TranslateTransform? _subShift;
     private ScaleTransform? _subScale;
+    private TranslateTransform? _lyricShift;    // 预撑被屏幕边缘夹紧时，整块文字的补偿位移（并进动画平滑归零）
+    private double _shiftX;
+    private double _shiftY;
 
     private static readonly Dictionary<string, (double x1, double y1, double x2, double y2, double k)> LineAnimCurves = new()
     {
@@ -82,6 +85,8 @@ public sealed partial class DesktopLyricWindow : Window
         _mainShift = new TranslateTransform();
         _subShift = new TranslateTransform();
         _subScale = new ScaleTransform();
+        _lyricShift = new TranslateTransform();
+        Lyric.RenderTransform = _lyricShift;
         var subTg = new TransformGroup();
         subTg.Children.Add(_subScale);
         subTg.Children.Add(_subShift);
@@ -561,6 +566,7 @@ public sealed partial class DesktopLyricWindow : Window
             if (_mainShift != null) _mainShift.Y = 0;
             if (_subShift != null) _subShift.Y = 0;
             if (_subScale != null) { _subScale.ScaleX = 1; _subScale.ScaleY = 1; }
+            if (_lyricShift != null) { _lyricShift.X = 0; _lyricShift.Y = 0; }
             _sub.SetFontWeight(Microsoft.UI.Text.FontWeights.Normal);
         }
         catch { }
@@ -586,7 +592,8 @@ public sealed partial class DesktopLyricWindow : Window
             if (_mainShift is null || _subShift is null || _subScale is null)
             { _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
             var c = LineAnimCurves.TryGetValue(_lineAnimEase, out var cc) ? cc : LineAnimCurves["smooth"];
-            var cr = ReverseCurve(c);   // 退场运动用「缓起」镜像曲线：起步不窜，避免切换瞬间的抽动感
+            // 「缓停」S 曲线：起步柔和（不窜）+ 到位前减速慢停；预设的 k（速度系数）沿用。
+            var cs = (x1: 0.4, y1: 0.0, x2: 0.2, y2: 1.0, k: c.k);
             var total = LineAnimBaseMs * c.k;
 
             StopLineAnim();
@@ -611,11 +618,16 @@ public sealed partial class DesktopLyricWindow : Window
                 _sub.SetFontWeight(_main.Weight);             // 即将成为主行 → 字重先与主行一致
 
                 var sb1 = new Storyboard();
-                AddSpline(sb1, MainHost, "Opacity", 1, 0, dUp, c);
-                AddSpline(sb1, _mainShift, "Y", 0, -delta, dUp, cr);
-                AddSpline(sb1, _subShift, "Y", 0, subDy, dUp, cr);
-                AddSpline(sb1, _subScale, "ScaleX", 1, s, dUp, cr);
-                AddSpline(sb1, _subScale, "ScaleY", 1, s, dUp, cr);
+                AddSpline(sb1, MainHost, "Opacity", 1, 0, dUp, cs);
+                AddSpline(sb1, _mainShift, "Y", 0, -delta, dUp, cs);
+                AddSpline(sb1, _subShift, "Y", 0, subDy, dUp, cs);
+                AddSpline(sb1, _subScale, "ScaleX", 1, s, dUp, cs);
+                AddSpline(sb1, _subScale, "ScaleY", 1, s, dUp, cs);
+                if (_shiftX != 0 || _shiftY != 0)
+                {
+                    AddSpline(sb1, _lyricShift!, "X", _shiftX, 0, dUp, cs);
+                    AddSpline(sb1, _lyricShift!, "Y", _shiftY, 0, dUp, cs);
+                }
                 sb1.Completed += (_, _) =>
                 {
                     try
@@ -626,13 +638,13 @@ public sealed partial class DesktopLyricWindow : Window
                         _sub.Text = subText;
                         MeasureWindowSize();   // 按新文字重定换行 / MaxWidth；窗口已是预撑的最大尺寸，不动它
                         MainHost.Opacity = 1; _mainShift.Y = 0;
-                        SubHost.Opacity = 0; _subShift.Y = 10;
+                        SubHost.Opacity = 0; _subShift.Y = 4;
                         _subScale.ScaleX = 1; _subScale.ScaleY = 1;
                         _sub.SetFontWeight(Microsoft.UI.Text.FontWeights.Normal);
 
                         var sb2 = new Storyboard();
-                        AddSpline(sb2, SubHost, "Opacity", 0, 1, dSubIn, c);
-                        AddSpline(sb2, _subShift, "Y", 10, 0, dSubIn, c);
+                        AddSpline(sb2, SubHost, "Opacity", 0, 1, dSubIn, cs);
+                        AddSpline(sb2, _subShift, "Y", 4, 0, dSubIn, cs);
                         sb2.Completed += (_, _) =>
                         {
                             try { sb2.Stop(); } catch { }
@@ -663,12 +675,17 @@ public sealed partial class DesktopLyricWindow : Window
             var upOut = Math.Max(10, mh * 0.6);
             var subUpOut = Math.Max(6, sh * 0.6);
             var sbOut = new Storyboard();
-            AddSpline(sbOut, MainHost, "Opacity", 1, 0, outMs, c);
-            AddSpline(sbOut, _mainShift, "Y", 0, -upOut, outMs, cr);
+            AddSpline(sbOut, MainHost, "Opacity", 1, 0, outMs, cs);
+            AddSpline(sbOut, _mainShift, "Y", 0, -upOut, outMs, cs);
             if (hasSub)
             {
-                AddSpline(sbOut, SubHost, "Opacity", 1, 0, outMs, c);
-                AddSpline(sbOut, _subShift, "Y", 0, -subUpOut, outMs, cr);
+                AddSpline(sbOut, SubHost, "Opacity", 1, 0, outMs, cs);
+                AddSpline(sbOut, _subShift, "Y", 0, -subUpOut, outMs, cs);
+            }
+            if (_shiftX != 0 || _shiftY != 0)
+            {
+                AddSpline(sbOut, _lyricShift!, "X", _shiftX, 0, outMs, cs);
+                AddSpline(sbOut, _lyricShift!, "Y", _shiftY, 0, outMs, cs);
             }
             sbOut.Completed += (_, _) =>
             {
@@ -682,12 +699,12 @@ public sealed partial class DesktopLyricWindow : Window
                     if (hasSub) { SubHost.Opacity = 0; _subShift.Y = subUpOut; }
 
                     var sbIn = new Storyboard();
-                    AddSpline(sbIn, MainHost, "Opacity", 0, 1, inMs, c);
-                    AddSpline(sbIn, _mainShift, "Y", upOut, 0, inMs, c);
+                    AddSpline(sbIn, MainHost, "Opacity", 0, 1, inMs, cs);
+                    AddSpline(sbIn, _mainShift, "Y", upOut, 0, inMs, cs);
                     if (hasSub)
                     {
-                        AddSpline(sbIn, SubHost, "Opacity", 0, 1, inMs, c);
-                        AddSpline(sbIn, _subShift, "Y", subUpOut, 0, inMs, c);
+                        AddSpline(sbIn, SubHost, "Opacity", 0, 1, inMs, cs);
+                        AddSpline(sbIn, _subShift, "Y", subUpOut, 0, inMs, cs);
                     }
                     sbIn.Completed += (_, _) =>
                     {
@@ -719,10 +736,6 @@ public sealed partial class DesktopLyricWindow : Window
         }
     }
 
-
-    /// <summary>把 cubic-bezier 曲线镜像成「缓起」版（退场运动用）：起步慢、再加速离开，避免第一帧就窜出去。</summary>
-    private static (double x1, double y1, double x2, double y2, double k) ReverseCurve((double x1, double y1, double x2, double y2, double k) c)
-        => (1 - c.x2, 1 - c.y2, 1 - c.x1, 1 - c.y1, c.k);
 
     /// <summary>用 cubic-bezier 曲线（和 CSS cubic-bezier(x1,y1,x2,y2) 同义）给某个属性加一段补间。</summary>
     private static void AddSpline(Storyboard sb, DependencyObject target, string prop, double from, double to, double ms,
@@ -870,7 +883,7 @@ public sealed partial class DesktopLyricWindow : Window
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
             var work = area.WorkArea;
             int w = Math.Min(Math.Max(oldSize.Width, ns.w), work.Width);
-            int h = Math.Min(Math.Max(oldSize.Height, ns.h) + 12, (int)(work.Height * 0.6));   // +12：新次行淡入时下移 10px 的余量
+            int h = Math.Min(Math.Max(oldSize.Height, ns.h), (int)(work.Height * 0.6));   // 不再加 +12 高度余量（用户要求）；次行淡入位移已减到 4px
 
             int cx = oldPos.X + oldSize.Width / 2, cy = oldPos.Y + oldSize.Height / 2;
             int nx = cx - w / 2, ny = cy - h / 2;
@@ -878,6 +891,16 @@ public sealed partial class DesktopLyricWindow : Window
             ny = Math.Clamp(ny, work.Y, Math.Max(work.Y, work.Y + work.Height - h));
             if (w != oldSize.Width || h != oldSize.Height || nx != oldPos.X || ny != oldPos.Y)
                 AppWindow.MoveAndResize(new RectInt32(nx, ny, w, h));
+            // 同 FitToContent：改完窗口尺寸立刻按新尺寸重排，避免「旧排版画在新窗口坐标」的一帧错位
+            try { Root.UpdateLayout(); } catch { }
+
+            // 预撑贴着屏幕边缘被夹紧 → 窗口中心偏离旧中心 dx/dy（例如向右贴边时宽 +180 会整体左移 90px）。
+            // 直接用文字层 RenderTransform 补偿回旧位置，再由过渡动画把这段偏移平滑归零 —— 不瞬间跳。
+            _shiftX = (oldPos.X + oldSize.Width / 2.0) - (nx + w / 2.0);
+            _shiftY = (oldPos.Y + oldSize.Height / 2.0) - (ny + h / 2.0);
+            if (_lyricShift != null) { _lyricShift.X = _shiftX; _lyricShift.Y = _shiftY; }
+            if (Math.Abs(_shiftX) > 0.01 || Math.Abs(_shiftY) > 0.01)
+                LogManager.Debug("[预撑位移] oldPos=" + oldPos.X + "," + oldPos.Y + " oldSize=" + oldSize.Width + "x" + oldSize.Height + " nx=" + nx + " w=" + w + " shiftX=" + _shiftX.ToString("F1") + " shiftY=" + _shiftY.ToString("F1"));
         }
         catch (Exception e) { LogManager.Debug("桌面歌词过渡预撑窗失败: " + e.Message); }
     }
