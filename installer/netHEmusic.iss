@@ -1,6 +1,6 @@
 ; netHEmusic —— Inno Setup 安装脚本（中文向导 / 默认装到非系统盘 / 自签名证书 / 防火墙规则）
 #define AppName "netHEmusic"
-#define AppVer "27.1.1.10"
+#define AppVer "27.1.2.6"
 #define AppPub "Laohehehe"
 #define AppExe "NetHEmusicCP.exe"
 
