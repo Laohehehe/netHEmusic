@@ -586,6 +586,7 @@ public sealed partial class DesktopLyricWindow : Window
             if (_mainShift is null || _subShift is null || _subScale is null)
             { _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
             var c = LineAnimCurves.TryGetValue(_lineAnimEase, out var cc) ? cc : LineAnimCurves["smooth"];
+            var cr = ReverseCurve(c);   // 退场运动用「缓起」镜像曲线：起步不窜，避免切换瞬间的抽动感
             var total = LineAnimBaseMs * c.k;
 
             StopLineAnim();
@@ -611,10 +612,10 @@ public sealed partial class DesktopLyricWindow : Window
 
                 var sb1 = new Storyboard();
                 AddSpline(sb1, MainHost, "Opacity", 1, 0, dUp, c);
-                AddSpline(sb1, _mainShift, "Y", 0, -delta, dUp, c);
-                AddSpline(sb1, _subShift, "Y", 0, subDy, dUp, c);
-                AddSpline(sb1, _subScale, "ScaleX", 1, s, dUp, c);
-                AddSpline(sb1, _subScale, "ScaleY", 1, s, dUp, c);
+                AddSpline(sb1, _mainShift, "Y", 0, -delta, dUp, cr);
+                AddSpline(sb1, _subShift, "Y", 0, subDy, dUp, cr);
+                AddSpline(sb1, _subScale, "ScaleX", 1, s, dUp, cr);
+                AddSpline(sb1, _subScale, "ScaleY", 1, s, dUp, cr);
                 sb1.Completed += (_, _) =>
                 {
                     try
@@ -663,11 +664,11 @@ public sealed partial class DesktopLyricWindow : Window
             var subUpOut = Math.Max(6, sh * 0.6);
             var sbOut = new Storyboard();
             AddSpline(sbOut, MainHost, "Opacity", 1, 0, outMs, c);
-            AddSpline(sbOut, _mainShift, "Y", 0, -upOut, outMs, c);
+            AddSpline(sbOut, _mainShift, "Y", 0, -upOut, outMs, cr);
             if (hasSub)
             {
                 AddSpline(sbOut, SubHost, "Opacity", 1, 0, outMs, c);
-                AddSpline(sbOut, _subShift, "Y", 0, -subUpOut, outMs, c);
+                AddSpline(sbOut, _subShift, "Y", 0, -subUpOut, outMs, cr);
             }
             sbOut.Completed += (_, _) =>
             {
@@ -718,6 +719,10 @@ public sealed partial class DesktopLyricWindow : Window
         }
     }
 
+
+    /// <summary>把 cubic-bezier 曲线镜像成「缓起」版（退场运动用）：起步慢、再加速离开，避免第一帧就窜出去。</summary>
+    private static (double x1, double y1, double x2, double y2, double k) ReverseCurve((double x1, double y1, double x2, double y2, double k) c)
+        => (1 - c.x2, 1 - c.y2, 1 - c.x1, 1 - c.y1, c.k);
 
     /// <summary>用 cubic-bezier 曲线（和 CSS cubic-bezier(x1,y1,x2,y2) 同义）给某个属性加一段补间。</summary>
     private static void AddSpline(Storyboard sb, DependencyObject target, string prop, double from, double to, double ms,
@@ -824,6 +829,8 @@ public sealed partial class DesktopLyricWindow : Window
             nx = Math.Clamp(nx, work.X, Math.Max(work.X, work.X + work.Width - w));
             ny = Math.Clamp(ny, work.Y, Math.Max(work.Y, work.Y + work.Height - h));
             AppWindow.MoveAndResize(new RectInt32(nx, ny, w, h));
+            // 立刻按新窗口尺寸重排：否则会有一帧拿旧尺寸的排版画在新窗口坐标系里（收紧/放大时整句瞬移一下）
+            try { Root.UpdateLayout(); } catch { }
             // 自检：布局真正跑完之后核对一次「文字有没有被窗口裁掉」。
             try
             {
