@@ -52,6 +52,7 @@ public sealed partial class DesktopLyricWindow : Window
     private Storyboard? _lineSb;
     private TranslateTransform? _mainShift;
     private TranslateTransform? _subShift;
+    private ScaleTransform? _subScale;
 
     private static readonly Dictionary<string, (double x1, double y1, double x2, double y2, double k)> LineAnimCurves = new()
     {
@@ -80,8 +81,13 @@ public sealed partial class DesktopLyricWindow : Window
         _baseFont = _main.FontFamily;
         _mainShift = new TranslateTransform();
         _subShift = new TranslateTransform();
+        _subScale = new ScaleTransform();
+        var subTg = new TransformGroup();
+        subTg.Children.Add(_subScale);
+        subTg.Children.Add(_subShift);
         MainHost.RenderTransform = _mainShift;
-        SubHost.RenderTransform = _subShift;
+        SubHost.RenderTransform = subTg;
+        SubHost.RenderTransformOrigin = new Point(0.5, 0.5);   // 次行放大时以自己的中心为轴
 
         Root.PointerPressed += OnDragStart;
         Root.PointerMoved += OnDragMove;
@@ -523,7 +529,8 @@ public sealed partial class DesktopLyricWindow : Window
         var mainText = _lines[idx].text;
         // 有译文 → 下行显示这一句的译文；没有译文 → 下行显示下一句
         var tr = NearestText(_trans, pos);
-        string subText = !string.IsNullOrWhiteSpace(tr)
+        var subIsNext = string.IsNullOrWhiteSpace(tr);          // 副行 = 下一句 → 换句时用「次行升主行」滚动
+        string subText = !subIsNext
             ? tr
             : (idx + 1 < _lines.Count ? _lines[idx + 1].text : "");
 
@@ -531,7 +538,7 @@ public sealed partial class DesktopLyricWindow : Window
         var first = _shownIdx == int.MinValue;
         _shownIdx = idx; _shownMain = mainText; _shownSub = subText;
         if (first) { StopLineAnim(); _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
-        StartLineTransition(mainText, subText);
+        StartLineTransition(mainText, subText, subIsNext);
     }
 
     private static string NearestText(List<(TimeSpan t, string text)> list, TimeSpan pos)
@@ -544,74 +551,155 @@ public sealed partial class DesktopLyricWindow : Window
 
     // ---------------- 换句过渡动画 ----------------
 
-    /// <summary>立刻停掉正在跑的换句动画，并把宿主的不透明度 / 位移恢复稳态。</summary>
-    private void StopLineAnim()
+    /// <summary>把动画用到的宿主状态恢复稳态（不透明度=1、位移=0、次行缩放=1、次行字重=Normal）。</summary>
+    private void ResetLineAnimState()
     {
-        try { _lineSb?.Stop(); } catch { }
-        _lineSb = null;
         try
         {
             MainHost.Opacity = 1;
             SubHost.Opacity = 1;
             if (_mainShift != null) _mainShift.Y = 0;
             if (_subShift != null) _subShift.Y = 0;
+            if (_subScale != null) { _subScale.ScaleX = 1; _subScale.ScaleY = 1; }
+            _sub.SetFontWeight(Microsoft.UI.Text.FontWeights.Normal);
         }
         catch { }
     }
 
-    /// <summary>换句：旧句按曲线淡出并上移 → 透明瞬间换字 → 新句从下方淡入到位。</summary>
-    private void StartLineTransition(string mainText, string subText)
+    /// <summary>立刻停掉正在跑的换句动画，并把宿主状态恢复稳态。</summary>
+    private void StopLineAnim()
+    {
+        try { _lineSb?.Stop(); } catch { }
+        _lineSb = null;
+        ResetLineAnimState();
+    }
+
+    /// <summary>
+    /// 换句过渡。
+    /// 副行是「下一句」(subIsNext) → 行进式滚动：旧主行上滑淡出，次行上移并放大到主行位成为新主行，新次行从下方淡入；
+    /// 副行是「译文」→ 旧主行+译文整体上滑淡出，新主行+新译文从下方上滑淡入。
+    /// </summary>
+    private void StartLineTransition(string mainText, string subText, bool subIsNext)
     {
         try
         {
-            if (_mainShift is null || _subShift is null) { _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
+            if (_mainShift is null || _subShift is null || _subScale is null)
+            { _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
             var c = LineAnimCurves.TryGetValue(_lineAnimEase, out var cc) ? cc : LineAnimCurves["smooth"];
             var total = LineAnimBaseMs * c.k;
-            var outMs = total * 0.45;
-            var inMs = total * 0.55;
 
             StopLineAnim();
 
+            double mh = MainHost.ActualHeight, sh = SubHost.ActualHeight;
+            double gap = Lyric.Spacing;
+            bool hasSub = SubHost.Visibility == Visibility.Visible;
+            bool promote = subIsNext && hasSub && mh > 0 && sh > 0;
+
+            // 过渡前预撑窗口：取「旧排版 / 新排版」里更大的尺寸（中心不变，透明窗口看不出变大）
+            // → 动画全程装得下放大后的次行，不会被子窗口边缘裁切；结束后再 FitToContent 收紧。
+            PreSizeForTransition(mainText, subText);
+
+            if (promote)
+            {
+                // 次行升主行：旧主行上滑淡出；次行上移 + 放大成主行字号；新次行从下方淡入
+                double delta = mh + gap;                      // 次行顶 - 主行顶
+                double subDy = -(mh / 2 + gap + sh / 2);      // 把次行中心抬到主行中心
+                double s = mh / sh;                           // 次行放大到主行字号的比例（按实际排版高度）
+                double dUp = total * 0.62, dSubIn = total * 0.38;
+
+                _sub.SetFontWeight(_main.Weight);             // 即将成为主行 → 字重先与主行一致
+
+                var sb1 = new Storyboard();
+                AddSpline(sb1, MainHost, "Opacity", 1, 0, dUp, c);
+                AddSpline(sb1, _mainShift, "Y", 0, -delta, dUp, c);
+                AddSpline(sb1, _subShift, "Y", 0, subDy, dUp, c);
+                AddSpline(sb1, _subScale, "ScaleX", 1, s, dUp, c);
+                AddSpline(sb1, _subScale, "ScaleY", 1, s, dUp, c);
+                sb1.Completed += (_, _) =>
+                {
+                    try
+                    {
+                        try { sb1.Stop(); } catch { }   // 清掉 HoldEnd：否则 ScaleTransform 还留在大号（新次行会「从很大变小」）
+                        // 次行已到主行位 → 换字：主行接棒（同一行文字），次行换新
+                        _main.Text = mainText;
+                        _sub.Text = subText;
+                        MeasureWindowSize();   // 按新文字重定换行 / MaxWidth；窗口已是预撑的最大尺寸，不动它
+                        MainHost.Opacity = 1; _mainShift.Y = 0;
+                        SubHost.Opacity = 0; _subShift.Y = 10;
+                        _subScale.ScaleX = 1; _subScale.ScaleY = 1;
+                        _sub.SetFontWeight(Microsoft.UI.Text.FontWeights.Normal);
+
+                        var sb2 = new Storyboard();
+                        AddSpline(sb2, SubHost, "Opacity", 0, 1, dSubIn, c);
+                        AddSpline(sb2, _subShift, "Y", 10, 0, dSubIn, c);
+                        sb2.Completed += (_, _) =>
+                        {
+                            try { sb2.Stop(); } catch { }
+                            _lineSb = null; ResetLineAnimState(); FitToContent();   // 动画完毕才收紧窗口
+                        };
+                        _lineSb = sb2;
+                        try { sb2.Begin(); } catch { _lineSb = null; ResetLineAnimState(); FitToContent(); }
+                    }
+                    catch (Exception ex)
+                    {
+                        LogManager.Debug("桌面歌词换句动画(次行淡入)失败: " + ex.Message);
+                        _lineSb = null; ResetLineAnimState();
+                    }
+                };
+                _lineSb = sb1;
+                try { sb1.Begin(); }
+                catch (Exception ex)
+                {
+                    LogManager.Debug("桌面歌词换句动画(升主行)失败: " + ex.Message);
+                    _lineSb = null; _main.Text = mainText; _sub.Text = subText; ResetLineAnimState(); FitToContent();
+                }
+                return;
+            }
+
+            // 有译文 / 无副行：旧主行(+译文)整体上滑淡出 → 新主行(+新译文)从下方上滑淡入
+            var outMs = total * 0.45;
+            var inMs = total * 0.55;
+            var upOut = Math.Max(10, mh * 0.6);
+            var subUpOut = Math.Max(6, sh * 0.6);
             var sbOut = new Storyboard();
             AddSpline(sbOut, MainHost, "Opacity", 1, 0, outMs, c);
-            AddSpline(sbOut, _mainShift, "Y", 0, -10, outMs, c);
-            var hasSub = SubHost.Visibility == Visibility.Visible;
+            AddSpline(sbOut, _mainShift, "Y", 0, -upOut, outMs, c);
             if (hasSub)
             {
                 AddSpline(sbOut, SubHost, "Opacity", 1, 0, outMs, c);
-                AddSpline(sbOut, _subShift, "Y", 0, -7, outMs, c);
+                AddSpline(sbOut, _subShift, "Y", 0, -subUpOut, outMs, c);
             }
             sbOut.Completed += (_, _) =>
             {
                 try
                 {
-                    // 此时文字是全透明的：换字 + 重新贴合窗口尺寸都不会有可见跳变
+                    try { sbOut.Stop(); } catch { }
                     _main.Text = mainText;
                     _sub.Text = subText;
-                    FitToContent();
+                    MeasureWindowSize();   // 重定换行 / MaxWidth；窗口保持预撑尺寸不动
+                    MainHost.Opacity = 0; _mainShift.Y = upOut;
+                    if (hasSub) { SubHost.Opacity = 0; _subShift.Y = subUpOut; }
 
                     var sbIn = new Storyboard();
                     AddSpline(sbIn, MainHost, "Opacity", 0, 1, inMs, c);
-                    AddSpline(sbIn, _mainShift, "Y", 14, 0, inMs, c);
+                    AddSpline(sbIn, _mainShift, "Y", upOut, 0, inMs, c);
                     if (hasSub)
                     {
                         AddSpline(sbIn, SubHost, "Opacity", 0, 1, inMs, c);
-                        AddSpline(sbIn, _subShift, "Y", 9, 0, inMs, c);
+                        AddSpline(sbIn, _subShift, "Y", subUpOut, 0, inMs, c);
                     }
                     sbIn.Completed += (_, _) =>
                     {
-                        _lineSb = null;
-                        try { MainHost.Opacity = 1; SubHost.Opacity = 1; _mainShift.Y = 0; _subShift.Y = 0; } catch { }
+                        try { sbIn.Stop(); } catch { }
+                        _lineSb = null; ResetLineAnimState(); FitToContent();
                     };
                     _lineSb = sbIn;
-                    try { sbIn.Begin(); }
-                    catch { _lineSb = null; MainHost.Opacity = 1; _mainShift.Y = 0; SubHost.Opacity = 1; _subShift.Y = 0; }
+                    try { sbIn.Begin(); } catch { _lineSb = null; ResetLineAnimState(); FitToContent(); }
                 }
                 catch (Exception ex)
                 {
                     LogManager.Debug("桌面歌词换句动画(入场)失败: " + ex.Message);
-                    _lineSb = null;
-                    try { MainHost.Opacity = 1; SubHost.Opacity = 1; _mainShift.Y = 0; _subShift.Y = 0; } catch { }
+                    _lineSb = null; ResetLineAnimState();
                 }
             };
             _lineSb = sbOut;
@@ -619,10 +707,8 @@ public sealed partial class DesktopLyricWindow : Window
             catch (Exception ex)
             {
                 LogManager.Debug("桌面歌词换句动画(出场)失败: " + ex.Message);
-                _lineSb = null;
-                _main.Text = mainText; _sub.Text = subText;
-                try { MainHost.Opacity = 1; SubHost.Opacity = 1; _mainShift.Y = 0; _subShift.Y = 0; } catch { }
-                FitToContent();
+                _lineSb = null; _main.Text = mainText; _sub.Text = subText;
+                ResetLineAnimState(); FitToContent();
             }
         }
         catch (Exception e)
@@ -631,6 +717,7 @@ public sealed partial class DesktopLyricWindow : Window
             _main.Text = mainText; _sub.Text = subText; FitToContent();
         }
     }
+
 
     /// <summary>用 cubic-bezier 曲线（和 CSS cubic-bezier(x1,y1,x2,y2) 同义）给某个属性加一段补间。</summary>
     private static void AddSpline(Storyboard sb, DependencyObject target, string prop, double from, double to, double ms,
@@ -669,6 +756,42 @@ public sealed partial class DesktopLyricWindow : Window
         try { var s = Root.XamlRoot?.RasterizationScale ?? 0; if (s > 0) return s; } catch { }
         return 1.0;
     }
+    /// <summary>按当前文字量排版一次，返回「刚好装下文字」的窗口尺寸（物理 px）。不移动窗口。</summary>
+    private (int w, int h, bool wrap, double natural, double dw, double dh) MeasureWindowSize()
+    {
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+        var work = area.WorkArea;                                 // 物理像素
+        var k = RasterScale();                                    // XAML 量出来的是 DIP，AppWindow 收的是物理像素
+        int pad = (int)Math.Ceiling((_strokeW * 2 + 4) * k) + 8;   // 描边（粗细可调，粗了要留够）+ DIP→px 取整的富余量
+
+        // 1) 先按「不换行」量一次，拿到这一句真正需要多宽（DIP）
+        Lyric.MaxWidth = double.PositiveInfinity;
+        _main.SetWrap(TextWrapping.NoWrap);
+        _sub.SetWrap(TextWrapping.NoWrap);
+        Lyric.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double natural = Lyric.DesiredSize.Width;
+
+        // 2) 真的超屏才换行。「换不换行」在这里一次定死，之后不再让布局系统自己决定 ——
+        //    量的时候不换行，实际排版时窗口又刚好窄几个像素 → 多折一行 → 高度不够 → 那行被裁掉，
+        //    这就是「有的歌词显示得下、有的显示不全」的根因。
+        double wrapDip = Math.Max(300, work.Width / k * 0.72);
+        bool wrap = natural > wrapDip + 0.5;
+        if (wrap)
+        {
+            _main.SetWrap(TextWrapping.Wrap);
+            _sub.SetWrap(TextWrapping.Wrap);
+        }
+        double widthDip = wrap ? wrapDip : natural;
+        Lyric.MaxWidth = widthDip;
+        Lyric.Measure(new Size(widthDip, double.PositiveInfinity));
+        var d = Lyric.DesiredSize;                                // DIP
+
+        int w = (int)Math.Ceiling(d.Width * k) + pad;
+        int h = (int)Math.Ceiling(d.Height * k) + pad;
+        w = Math.Clamp(w, 160, work.Width);
+        h = Math.Clamp(h, 40, (int)(work.Height * 0.6));
+        return (w, h, wrap, natural, d.Width, d.Height);
+    }
 
     /// <summary>
     /// 把窗口贴着文字调整大小。
@@ -680,45 +803,19 @@ public sealed partial class DesktopLyricWindow : Window
         try
         {
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-            var work = area.WorkArea;                                 // 物理像素
-            var k = RasterScale();                                    // XAML 量出来的是 DIP，AppWindow 收的是物理像素
-            int pad = (int)Math.Ceiling((_strokeW * 2 + 4) * k) + 8;   // 描边（粗细可调，粗了要留够）+ DIP→px 取整的富余量
+            var work = area.WorkArea;
+            var k = RasterScale();
             _fittedScale = k;
-
-            // 1) 先按「不换行」量一次，拿到这一句真正需要多宽（DIP）
-            Lyric.MaxWidth = double.PositiveInfinity;
-            _main.SetWrap(TextWrapping.NoWrap);
-            _sub.SetWrap(TextWrapping.NoWrap);
-            Lyric.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double natural = Lyric.DesiredSize.Width;
-
-            // 2) 真的超屏才换行。「换不换行」在这里一次定死，之后不再让布局系统自己决定 ——
-            //    量的时候不换行，实际排版时窗口又刚好窄几个像素 → 多折一行 → 高度不够 → 那行被裁掉，
-            //    这就是「有的歌词显示得下、有的显示不全」的根因。
-            double wrapDip = Math.Max(300, work.Width / k * 0.72);
-            bool wrap = natural > wrapDip + 0.5;
-            if (wrap)
-            {
-                _main.SetWrap(TextWrapping.Wrap);
-                _sub.SetWrap(TextWrapping.Wrap);
-            }
-            double widthDip = wrap ? wrapDip : natural;
-            Lyric.MaxWidth = widthDip;
-            Lyric.Measure(new Size(widthDip, double.PositiveInfinity));
-            var d = Lyric.DesiredSize;                                // DIP
-
-            int w = (int)Math.Ceiling(d.Width * k) + pad;
-            int h = (int)Math.Ceiling(d.Height * k) + pad;
-            w = Math.Clamp(w, 160, work.Width);
-            h = Math.Clamp(h, 40, (int)(work.Height * 0.6));
+            var ms = MeasureWindowSize();
+            int w = ms.w, h = ms.h;
 
             var cur = AppWindow.Size;
             // 注意：这里**不能**做「尺寸差不多就不动窗口」的滞后处理。
             // 窗口只要比文字窄几个像素，文字就会多折一行，而高度是按一行算的 —— 那一行会被直接裁掉。
             if (cur.Width != w || cur.Height != h)
                 LogManager.Debug("[歌词布局] 缩放=" + k.ToString("F2") + " 工作区=" + work.Width + "x" + work.Height + "@" + work.X + "," + work.Y +
-                                 " 自然宽=" + natural.ToString("F0") + " 换行=" + (wrap ? "是" : "否") +
-                                 " 文字DIP=" + d.Width.ToString("F0") + "x" + d.Height.ToString("F0") +
+                                 " 自然宽=" + ms.natural.ToString("F0") + " 换行=" + (ms.wrap ? "是" : "否") +
+                                 " 文字DIP=" + ms.dw.ToString("F0") + "x" + ms.dh.ToString("F0") +
                                  " → 窗口px=" + w + "x" + h + " (原 " + cur.Width + "x" + cur.Height + ")");
 
             var pos = AppWindow.Position;
@@ -728,7 +825,6 @@ public sealed partial class DesktopLyricWindow : Window
             ny = Math.Clamp(ny, work.Y, Math.Max(work.Y, work.Y + work.Height - h));
             AppWindow.MoveAndResize(new RectInt32(nx, ny, w, h));
             // 自检：布局真正跑完之后核对一次「文字有没有被窗口裁掉」。
-            // 正常情况下一行都不该出现；一旦出现就说明「量出来的尺寸」和「实际排版」又对不上了。
             try
             {
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -748,6 +844,35 @@ public sealed partial class DesktopLyricWindow : Window
             catch { }
         }
         catch (Exception e) { LogManager.Debug("桌面歌词自适应失败: " + e.Message); }
+    }
+
+    /// <summary>过渡前把窗口预撑到「旧排版 / 新排版」里更大的尺寸（中心不变）→ 动画全程不裁切、不中途缩窗。
+    /// 窗口是透明且文字居中：变大不被看见；动画结束后由 FitToContent() 收紧回最终尺寸。</summary>
+    private void PreSizeForTransition(string mainText, string subText)
+    {
+        try
+        {
+            var oldSize = AppWindow.Size;
+            var oldPos = AppWindow.Position;
+            var om = _main.Text; var os = _sub.Text;
+            _main.Text = mainText; _sub.Text = subText;
+            var ns = MeasureWindowSize();
+            _main.Text = om; _sub.Text = os;
+            MeasureWindowSize();                                   // 量测状态恢复到旧文字
+
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            var work = area.WorkArea;
+            int w = Math.Min(Math.Max(oldSize.Width, ns.w), work.Width);
+            int h = Math.Min(Math.Max(oldSize.Height, ns.h) + 12, (int)(work.Height * 0.6));   // +12：新次行淡入时下移 10px 的余量
+
+            int cx = oldPos.X + oldSize.Width / 2, cy = oldPos.Y + oldSize.Height / 2;
+            int nx = cx - w / 2, ny = cy - h / 2;
+            nx = Math.Clamp(nx, work.X, Math.Max(work.X, work.X + work.Width - w));
+            ny = Math.Clamp(ny, work.Y, Math.Max(work.Y, work.Y + work.Height - h));
+            if (w != oldSize.Width || h != oldSize.Height || nx != oldPos.X || ny != oldPos.Y)
+                AppWindow.MoveAndResize(new RectInt32(nx, ny, w, h));
+        }
+        catch (Exception e) { LogManager.Debug("桌面歌词过渡预撑窗失败: " + e.Message); }
     }
 
     // ---------------- 位置 ----------------
@@ -945,6 +1070,14 @@ public sealed partial class DesktopLyricWindow : Window
         {
             get => _front.Opacity;
             set { foreach (var t in _strokes) t.Opacity = value; _front.Opacity = value; }
+        }
+
+        public FontWeight Weight => _front.FontWeight;
+
+        public void SetFontWeight(FontWeight w)
+        {
+            foreach (var t in _strokes) t.FontWeight = w;
+            _front.FontWeight = w;
         }
 
         public void SetStyle(double size, FontWeight weight, Brush fill, Color stroke, double strokeWidth)
