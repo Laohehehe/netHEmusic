@@ -2,7 +2,7 @@
 
 > **一个更好看的网易云音乐桌面客户端。** 
 
-<p align="center"><img src="resources/logo-wide.png" width="200" alt="netHEmusic"></p>
+https://github.com/user-attachments/assets/227d9ffe-3852-4aec-82e9-bdb088f05de2
 
 ---
 
