@@ -3681,7 +3681,10 @@ function applyPerfAnim(s) {
         dlColorSection(),                                              // 歌词颜色（模式/预设/方向/色标/角度/描边）
         rng2('不透明度','dl_opacity', Number(cfgGet(s,'dl_opacity',100))||100, 10, 100, '%'),
         sw('主行加粗','dl_bold', cfgBool(s,'dl_bold',true)),
-        sw('显示下一句 / 译文','dl_show_sub', cfgBool(s,'dl_show_sub',true))
+        sw('显示下一句 / 译文','dl_show_sub', cfgBool(s,'dl_show_sub',true)),
+        sel('换句动画曲线','dl_anim_ease', String(cfgGet(s,'dl_anim_ease','smooth')||'smooth'), [
+          { v:'smooth', t:'平滑（默认）' }, { v:'sharp', t:'急促' }, { v:'gentle', t:'温和' }, { v:'easeout', t:'缓出' }
+        ])
       ])
     ]));
     // ---- 以管理员身份运行：切换后弹窗提示重启；全局快捷键开时强制开启并置灰 ----

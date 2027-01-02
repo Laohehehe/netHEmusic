@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Graphics;
@@ -46,6 +47,21 @@ public sealed partial class DesktopLyricWindow : Window
     private readonly StrokeText _sub;
     private readonly FontFamily _baseFont;
 
+    // ---- 换句过渡动画（设置键 dl_anim_ease；沿用软件里那 4 套动画曲线）----
+    private string _lineAnimEase = "smooth";
+    private Storyboard? _lineSb;
+    private TranslateTransform? _mainShift;
+    private TranslateTransform? _subShift;
+
+    private static readonly Dictionary<string, (double x1, double y1, double x2, double y2, double k)> LineAnimCurves = new()
+    {
+        ["smooth"]  = (0.18, 0.77, 0.58, 0.99, 1.00),   // 平滑（默认）
+        ["sharp"]   = (0.45, 0.00, 0.07, 1.00, 0.70),   // 急促
+        ["gentle"]  = (0.25, 0.46, 0.45, 0.94, 1.35),   // 温和
+        ["easeout"] = (0.15, 0.60, 0.35, 1.00, 0.85),   // 缓出
+    };
+    private const double LineAnimBaseMs = 320;
+
     public DesktopLyricWindow()
     {
         InitializeComponent();
@@ -62,6 +78,10 @@ public sealed partial class DesktopLyricWindow : Window
         _sub = new StrokeText(SubHost, 20, Microsoft.UI.Text.FontWeights.Normal,
                               new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)), Color.FromArgb(255, 0, 0, 0), 1.5);
         _baseFont = _main.FontFamily;
+        _mainShift = new TranslateTransform();
+        _subShift = new TranslateTransform();
+        MainHost.RenderTransform = _mainShift;
+        SubHost.RenderTransform = _subShift;
 
         Root.PointerPressed += OnDragStart;
         Root.PointerMoved += OnDragMove;
@@ -185,6 +205,8 @@ public sealed partial class DesktopLyricWindow : Window
             double opacity = Clamp(ParseNum(cfg.Get("App", "dl_opacity", ""), 100), 10, 100) / 100.0;
             bool bold = !(cfg.Get("App", "dl_bold", "true") ?? "true").Equals("false", StringComparison.OrdinalIgnoreCase);
             bool showSub = !(cfg.Get("App", "dl_show_sub", "true") ?? "true").Equals("false", StringComparison.OrdinalIgnoreCase);
+            var easeKey = (cfg.Get("App", "dl_anim_ease", "smooth") ?? "smooth").Trim().ToLowerInvariant();
+            _lineAnimEase = LineAnimCurves.ContainsKey(easeKey) ? easeKey : "smooth";
 
             var ff = _baseFont;
             if (font.Length > 0)
@@ -488,6 +510,7 @@ public sealed partial class DesktopLyricWindow : Window
         {
             if (_shownMain.Length == 0 && _shownSub.Length == 0) return;
             _shownIdx = -1; _shownMain = ""; _shownSub = "";
+            StopLineAnim();
             _main.Text = ""; _sub.Text = "";
             FitToContent();
             return;
@@ -505,10 +528,10 @@ public sealed partial class DesktopLyricWindow : Window
             : (idx + 1 < _lines.Count ? _lines[idx + 1].text : "");
 
         if (idx == _shownIdx && mainText == _shownMain && subText == _shownSub) return;
+        var first = _shownIdx == int.MinValue;
         _shownIdx = idx; _shownMain = mainText; _shownSub = subText;
-        _main.Text = mainText;
-        _sub.Text = subText;
-        FitToContent();
+        if (first) { StopLineAnim(); _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
+        StartLineTransition(mainText, subText);
     }
 
     private static string NearestText(List<(TimeSpan t, string text)> list, TimeSpan pos)
@@ -517,6 +540,113 @@ public sealed partial class DesktopLyricWindow : Window
         string found = "";
         foreach (var (t, text) in list) { if (t <= pos) found = text; else break; }
         return found;
+    }
+
+    // ---------------- 换句过渡动画 ----------------
+
+    /// <summary>立刻停掉正在跑的换句动画，并把宿主的不透明度 / 位移恢复稳态。</summary>
+    private void StopLineAnim()
+    {
+        try { _lineSb?.Stop(); } catch { }
+        _lineSb = null;
+        try
+        {
+            MainHost.Opacity = 1;
+            SubHost.Opacity = 1;
+            if (_mainShift != null) _mainShift.Y = 0;
+            if (_subShift != null) _subShift.Y = 0;
+        }
+        catch { }
+    }
+
+    /// <summary>换句：旧句按曲线淡出并上移 → 透明瞬间换字 → 新句从下方淡入到位。</summary>
+    private void StartLineTransition(string mainText, string subText)
+    {
+        try
+        {
+            if (_mainShift is null || _subShift is null) { _main.Text = mainText; _sub.Text = subText; FitToContent(); return; }
+            var c = LineAnimCurves.TryGetValue(_lineAnimEase, out var cc) ? cc : LineAnimCurves["smooth"];
+            var total = LineAnimBaseMs * c.k;
+            var outMs = total * 0.45;
+            var inMs = total * 0.55;
+
+            StopLineAnim();
+
+            var sbOut = new Storyboard();
+            AddSpline(sbOut, MainHost, "Opacity", 1, 0, outMs, c);
+            AddSpline(sbOut, _mainShift, "Y", 0, -10, outMs, c);
+            var hasSub = SubHost.Visibility == Visibility.Visible;
+            if (hasSub)
+            {
+                AddSpline(sbOut, SubHost, "Opacity", 1, 0, outMs, c);
+                AddSpline(sbOut, _subShift, "Y", 0, -7, outMs, c);
+            }
+            sbOut.Completed += (_, _) =>
+            {
+                try
+                {
+                    // 此时文字是全透明的：换字 + 重新贴合窗口尺寸都不会有可见跳变
+                    _main.Text = mainText;
+                    _sub.Text = subText;
+                    FitToContent();
+
+                    var sbIn = new Storyboard();
+                    AddSpline(sbIn, MainHost, "Opacity", 0, 1, inMs, c);
+                    AddSpline(sbIn, _mainShift, "Y", 14, 0, inMs, c);
+                    if (hasSub)
+                    {
+                        AddSpline(sbIn, SubHost, "Opacity", 0, 1, inMs, c);
+                        AddSpline(sbIn, _subShift, "Y", 9, 0, inMs, c);
+                    }
+                    sbIn.Completed += (_, _) =>
+                    {
+                        _lineSb = null;
+                        try { MainHost.Opacity = 1; SubHost.Opacity = 1; _mainShift.Y = 0; _subShift.Y = 0; } catch { }
+                    };
+                    _lineSb = sbIn;
+                    try { sbIn.Begin(); }
+                    catch { _lineSb = null; MainHost.Opacity = 1; _mainShift.Y = 0; SubHost.Opacity = 1; _subShift.Y = 0; }
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Debug("桌面歌词换句动画(入场)失败: " + ex.Message);
+                    _lineSb = null;
+                    try { MainHost.Opacity = 1; SubHost.Opacity = 1; _mainShift.Y = 0; _subShift.Y = 0; } catch { }
+                }
+            };
+            _lineSb = sbOut;
+            try { sbOut.Begin(); }
+            catch (Exception ex)
+            {
+                LogManager.Debug("桌面歌词换句动画(出场)失败: " + ex.Message);
+                _lineSb = null;
+                _main.Text = mainText; _sub.Text = subText;
+                try { MainHost.Opacity = 1; SubHost.Opacity = 1; _mainShift.Y = 0; _subShift.Y = 0; } catch { }
+                FitToContent();
+            }
+        }
+        catch (Exception e)
+        {
+            LogManager.Debug("桌面歌词换句动画失败: " + e.Message);
+            _main.Text = mainText; _sub.Text = subText; FitToContent();
+        }
+    }
+
+    /// <summary>用 cubic-bezier 曲线（和 CSS cubic-bezier(x1,y1,x2,y2) 同义）给某个属性加一段补间。</summary>
+    private static void AddSpline(Storyboard sb, DependencyObject target, string prop, double from, double to, double ms,
+                                  (double x1, double y1, double x2, double y2, double k) c)
+    {
+        var anim = new DoubleAnimationUsingKeyFrames();
+        anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = from });
+        anim.KeyFrames.Add(new SplineDoubleKeyFrame
+        {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(Math.Max(1, ms))),
+            Value = to,
+            KeySpline = new KeySpline { ControlPoint1 = new Point(c.x1, c.y1), ControlPoint2 = new Point(c.x2, c.y2) }
+        });
+        Storyboard.SetTarget(anim, target);
+        Storyboard.SetTargetProperty(anim, prop);
+        sb.Children.Add(anim);
     }
 
     // ---------------- 自适应大小（窗口贴着文字，桌面看着就「只有歌词」）----------------
